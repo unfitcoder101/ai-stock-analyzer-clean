@@ -62,12 +62,26 @@ SYMBOLS = [
     "HAVELLS.NS", "PIDILITIND.NS", "DABUR.NS", "MARICO.NS",
     "BERGEPAINT.NS", "MUTHOOTFIN.NS", "CHOLAFIN.NS",
 
-    # GLOBAL DIVERSIFICATION
-    "BABA",   # China tech
-    "TSM",    # Taiwan semiconductors
-    "SHOP",   # Canada ecommerce
-    "SAP",    # Germany software
-    "NVO",    # Denmark pharma
+   # GLOBAL DIVERSIFICATION
+    "BABA", "TSM", "SHOP", "SAP", "NVO",
+    "ASML", "LVMH.PA", "NVO", "SONY",
+
+    # MORE US MID CAP
+    "SQ", "ROKU", "SNAP", "SPOT", "HOOD",
+    "PLTR", "COIN", "RBLX", "U", "DKNG",
+    "CRWD", "ZS", "OKTA", "DDOG", "NET",
+    "SNOW", "MDB", "CFLT", "GTLB",
+
+    # MORE INDIA — NIFTY MIDCAP
+    "PERSISTENT.NS", "COFORGE.NS", "LTIM.NS",
+    "MPHASIS.NS", "ZOMATO.NS", "NYKAA.NS",
+    "POLICYBZR.NS", "PAYTM.NS", "DELHIVERY.NS",
+    "IRCTC.NS", "RAILTEL.NS", "RVNL.NS",
+    "SUZLON.NS", "INDIGRID.NS", "RECLTD.NS",
+    "PFC.NS", "IRFC.NS", "HUDCO.NS",
+    "CANBK.NS", "BANKBARODA.NS", "UNIONBANK.NS",
+    "IDEA.NS", "TATACOMM.NS", "HFCL.NS",
+
 ]
 
 def prepare_features(df):

@@ -250,10 +250,13 @@ def prepare_features(df):
     df["follow_through"] = (df["rally_streak"] >= 4) & (df["vol_ratio"] > 1.0)
 
     # ── O'Neil 52-Week High Filter ─────────────────────────────────────
-    df["high_52w"]          = df["High"].rolling(252).max()
+    lookback = min(252, len(df))
+    df["high_52w"]          = df["High"].rolling(lookback).max()
+    df["low_52w"]           = df["Low"].rolling(lookback).min()
     df["pct_from_52w_high"] = (df["Close"] - df["high_52w"]) / df["high_52w"] * 100
+    df["pct_from_52w_low"]  = (df["Close"] - df["low_52w"])  / df["low_52w"]  * 100
     df["near_52w_high"]     = df["pct_from_52w_high"] > -25
-    # ── Cup with Handle Pattern — O'Neil ──────────────────────────────
+    df["above_30pct_52w_low"] = df["pct_from_52w_low"] >= 30# ── Cup with Handle Pattern — O'Neil ──────────────────────────────
     # Cup: price drops 20-35%, rounds out, recovers to near original high
     # Handle: tight consolidation 5-15% pullback on low volume
     # Breakout: price breaks above handle on high volume = buy signal
@@ -439,7 +442,7 @@ def predict(symbol: str = Query("AAPL")):
 
     # ── Sentiment ──────────────────────────────────────────────────────
     try:
-        res = requests.get(f"https://stocksignal-sentiment.onrender.com/sentiment?symbol={symbol}", timeout=5)
+        res = requests.get(f"http://127.0.0.1:8001/sentiment?symbol={symbol}", timeout=3)
         sentiment_score      = res.json().get("score", 0)
         sentiment_score_norm = round((sentiment_score + 1) * 50, 2)
     except:
