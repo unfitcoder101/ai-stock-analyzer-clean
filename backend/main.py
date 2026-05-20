@@ -486,8 +486,6 @@ def predict(symbol: str = Query("AAPL")):
     vix_high_fear     = vix > 25
     vix_neutral       = 15 <= vix <= 25
     vix_complacency   = vix < 15
-    vol_spike         = bool(latest.get("vol_spike", False))
-    vol_extreme       = bool(latest.get("vol_extreme", False))
 
 
     # ── Data ───────────────────────────────────────────────────────────
