@@ -334,7 +334,7 @@ def prepare_features(df):
         (df["vol_ratio"] > 1.3)                 # volume above average on breakout
     )
 
-    df.dropna(inplace=True)
+    df.dropna(subset=["RSI","MA20","MA50","ATR","ADX","BB_pos","MFI","stoch_k","zscore"], inplace=True)
     return df
 
 
