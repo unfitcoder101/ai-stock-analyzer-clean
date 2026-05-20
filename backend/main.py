@@ -180,6 +180,27 @@ def prepare_features(df):
     # ── O'Neil CANSLIM — L: Leader ────────────────────────────────────
     df["is_leader"] = (df["Close"] > df["MA50"]) & (df["momentum"] > 0)
 
+    # ── O'Neil 52-Week High Filter ─────────────────────────────────────
+    lookback = min(252, len(df))
+    df["high_52w"]          = df["High"].rolling(lookback).max()
+    df["low_52w"]           = df["Low"].rolling(lookback).min()
+    df["pct_from_52w_high"] = (df["Close"] - df["high_52w"]) / df["high_52w"] * 100
+    df["pct_from_52w_low"]  = (df["Close"] - df["low_52w"])  / df["low_52w"]  * 100
+    df["near_52w_high"]     = df["pct_from_52w_high"] > -25
+    df["above_30pct_52w_low"] = df["pct_from_52w_low"] >= 30
+
+    # ── Cup with Handle Pattern — O'Neil ──────────────────────────────
+    df["cup_depth"]    = (df["Close"].rolling(60).max() - df["Close"].rolling(60).min()) / df["Close"].rolling(60).max() * 100
+    df["cup_forming"]  = (df["cup_depth"] > 15) & (df["cup_depth"] < 50)
+    df["near_cup_high"] = df["Close"] > df["Close"].rolling(60).max().shift(5) * 0.95
+    df["handle_tight"] = df["Close"].rolling(10).std() / df["Close"].rolling(10).mean() * 100 < 3
+    df["cup_and_handle"] = (
+        df["cup_forming"].shift(10) &
+        df["near_cup_high"]         &
+        df["handle_tight"]          &
+        (df["vol_ratio"] > 1.4)
+    )
+
     # ── Minervini Trend Template — all 8 conditions ───────────────────
     df["tt1"] = df["Close"] > df["MA150"]                          # above 150MA
     df["tt2"] = df["Close"] > df["MA200"]                          # above 200MA
@@ -249,27 +270,6 @@ def prepare_features(df):
     df["rally_streak"]   = df["rally_day"].rolling(4).sum()
     df["follow_through"] = (df["rally_streak"] >= 4) & (df["vol_ratio"] > 1.0)
 
-    # ── O'Neil 52-Week High Filter ─────────────────────────────────────
-    lookback = min(252, len(df))
-    df["high_52w"]          = df["High"].rolling(lookback).max()
-    df["low_52w"]           = df["Low"].rolling(lookback).min()
-    df["pct_from_52w_high"] = (df["Close"] - df["high_52w"]) / df["high_52w"] * 100
-    df["pct_from_52w_low"]  = (df["Close"] - df["low_52w"])  / df["low_52w"]  * 100
-    df["near_52w_high"]     = df["pct_from_52w_high"] > -25
-    df["above_30pct_52w_low"] = df["pct_from_52w_low"] >= 30# ── Cup with Handle Pattern — O'Neil ──────────────────────────────
-    # Cup: price drops 20-35%, rounds out, recovers to near original high
-    # Handle: tight consolidation 5-15% pullback on low volume
-    # Breakout: price breaks above handle on high volume = buy signal
-    df["cup_depth"]    = (df["Close"].rolling(60).max() - df["Close"].rolling(60).min()) / df["Close"].rolling(60).max() * 100
-    df["cup_forming"]  = (df["cup_depth"] > 15) & (df["cup_depth"] < 50)
-    df["near_cup_high"] = df["Close"] > df["Close"].rolling(60).max().shift(5) * 0.95
-    df["handle_tight"] = df["Close"].rolling(10).std() / df["Close"].rolling(10).mean() * 100 < 3
-    df["cup_and_handle"] = (
-        df["cup_forming"].shift(10) &    # cup formed recently
-        df["near_cup_high"]           &  # price recovered to near high
-        df["handle_tight"]            &  # handle is tight
-        (df["vol_ratio"] > 1.4)          # volume confirming breakout
-    )
 
     # ── Alexander Elder — Triple Screen ───────────────────────────────
     # Screen 1: Weekly trend using MACD on weekly-equivalent data
