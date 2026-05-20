@@ -161,6 +161,21 @@ def prepare_features(df):
     rolling_mean = df["Close"].rolling(20).mean()
     rolling_std  = df["Close"].rolling(20).std()
     df["zscore"] = (df["Close"] - rolling_mean) / rolling_std.replace(0, np.nan)
+    # ── VIX Fear Gauge — Implied Volatility proxy ─────────────────────
+    # When VIX > 30 = extreme fear = market bottoms form here
+    # When VIX < 15 = complacency = tops often form here
+    # VIX spike + oversold stock = highest probability reversal setup
+    # ── Tharp Market Type — 6 conditions ──────────────────────────────
+    # Quiet vs Volatile = realized volatility vs its own average
+    # Bull/Bear/Sideways = trend direction
+    df["realized_vol_20"] = df["Close"].pct_change().rolling(20).std() * 100
+    df["vol_avg_60"]      = df["realized_vol_20"].rolling(60).mean()
+    df["is_volatile"]     = df["realized_vol_20"] > df["vol_avg_60"] * 1.3
+    df["vol_spike"]       = df["realized_vol_20"] > df["vol_avg_60"] * 1.5
+    df["vol_extreme"]     = df["realized_vol_20"] > df["vol_avg_60"] * 2.0
+
+    df["vol_spike"] = df["realized_vol_20"] > df["realized_vol_20"].rolling(60).mean() * 1.5
+    df["vol_extreme"] = df["realized_vol_20"] > df["realized_vol_20"].rolling(60).mean() * 2.0
 
     # ── O'Neil CANSLIM — L: Leader ────────────────────────────────────
     df["is_leader"] = (df["Close"] > df["MA50"]) & (df["momentum"] > 0)
@@ -238,6 +253,83 @@ def prepare_features(df):
     df["high_52w"]          = df["High"].rolling(252).max()
     df["pct_from_52w_high"] = (df["Close"] - df["high_52w"]) / df["high_52w"] * 100
     df["near_52w_high"]     = df["pct_from_52w_high"] > -25
+    # ── Cup with Handle Pattern — O'Neil ──────────────────────────────
+    # Cup: price drops 20-35%, rounds out, recovers to near original high
+    # Handle: tight consolidation 5-15% pullback on low volume
+    # Breakout: price breaks above handle on high volume = buy signal
+    df["cup_depth"]    = (df["Close"].rolling(60).max() - df["Close"].rolling(60).min()) / df["Close"].rolling(60).max() * 100
+    df["cup_forming"]  = (df["cup_depth"] > 15) & (df["cup_depth"] < 50)
+    df["near_cup_high"] = df["Close"] > df["Close"].rolling(60).max().shift(5) * 0.95
+    df["handle_tight"] = df["Close"].rolling(10).std() / df["Close"].rolling(10).mean() * 100 < 3
+    df["cup_and_handle"] = (
+        df["cup_forming"].shift(10) &    # cup formed recently
+        df["near_cup_high"]           &  # price recovered to near high
+        df["handle_tight"]            &  # handle is tight
+        (df["vol_ratio"] > 1.4)          # volume confirming breakout
+    )
+
+    # ── Alexander Elder — Triple Screen ───────────────────────────────
+    # Screen 1: Weekly trend using MACD on weekly-equivalent data
+    # Approximate weekly MACD using 5x daily periods
+    ema12w = df["Close"].ewm(span=60, adjust=False).mean()   # 12 weeks
+    ema26w = df["Close"].ewm(span=130, adjust=False).mean()  # 26 weeks
+    macd_weekly     = ema12w - ema26w
+    macd_signal_w   = macd_weekly.ewm(span=45, adjust=False).mean()
+    df["macd_weekly_hist"]    = macd_weekly - macd_signal_w
+    df["weekly_bull_tide"]    = df["macd_weekly_hist"] > 0       # weekly uptrend
+    df["weekly_bear_tide"]    = df["macd_weekly_hist"] < 0       # weekly downtrend
+    df["weekly_tide_rising"]  = df["macd_weekly_hist"] > df["macd_weekly_hist"].shift(1)
+    df["weekly_tide_falling"] = df["macd_weekly_hist"] < df["macd_weekly_hist"].shift(1)
+
+    # Screen 2: Daily wave — pullback within weekly trend
+    # In bull tide: daily RSI below 40 = wave pulling back = opportunity
+    # In bear tide: daily RSI above 60 = wave bouncing up = sell opportunity
+    df["daily_wave_buy"]  = (df["weekly_bull_tide"]) & (df["RSI"] < 40)
+    df["daily_wave_sell"] = (df["weekly_bear_tide"]) & (df["RSI"] > 60)
+
+    # Screen 3: Entry trigger — price breaks above yesterday's high
+    df["entry_trigger_buy"]  = df["Close"] > df["High"].shift(1)
+    df["entry_trigger_sell"] = df["Close"] < df["Low"].shift(1)
+
+    # Full Triple Screen BUY: weekly bull + daily pullback + price breakout
+    df["triple_screen_buy"]  = (
+        df["weekly_bull_tide"] &
+        df["daily_wave_buy"]   &
+        df["entry_trigger_buy"]
+    )
+    df["triple_screen_sell"] = (
+        df["weekly_bear_tide"] &
+        df["daily_wave_sell"]  &
+        df["entry_trigger_sell"]
+    )
+
+    # ── Stan Weinstein — Stage Analysis ───────────────────────────────
+    # Stage 2 = price above rising 30-week (150-day) MA = only buy here
+    # Stage 4 = price below falling MA = never buy
+    df["weinstein_ma150_rising"]  = df["MA150"] > df["MA150"].shift(10)
+    df["weinstein_ma150_falling"] = df["MA150"] < df["MA150"].shift(10)
+    df["weinstein_stage1"] = (
+        (df["Close"] < df["MA150"] * 1.02) &
+        (df["Close"] > df["MA150"] * 0.98) &
+        (~df["weinstein_ma150_rising"])         # flat MA = basing
+    )
+    df["weinstein_stage2"] = (
+        (df["Close"] > df["MA150"]) &
+        df["weinstein_ma150_rising"]             # price above rising MA = advancing
+    )
+    df["weinstein_stage3"] = (
+        (df["Close"] > df["MA150"]) &
+        df["weinstein_ma150_falling"]            # price above but MA falling = topping
+    )
+    df["weinstein_stage4"] = (
+        (df["Close"] < df["MA150"]) &
+        df["weinstein_ma150_falling"]            # price below falling MA = declining
+    )
+    # Volume confirmation for Stage 2 breakout
+    df["weinstein_breakout"] = (
+        df["weinstein_stage2"] &
+        (df["vol_ratio"] > 1.3)                 # volume above average on breakout
+    )
 
     df.dropna(inplace=True)
     return df
@@ -347,7 +439,7 @@ def predict(symbol: str = Query("AAPL")):
 
     # ── Sentiment ──────────────────────────────────────────────────────
     try:
-        res = requests.get(f"http://127.0.0.1:8001/sentiment?symbol={symbol}", timeout=3)
+        res = requests.get(f"https://stocksignal-sentiment.onrender.com/sentiment?symbol={symbol}", timeout=5)
         sentiment_score      = res.json().get("score", 0)
         sentiment_score_norm = round((sentiment_score + 1) * 50, 2)
     except:
@@ -368,6 +460,33 @@ def predict(symbol: str = Query("AAPL")):
             sentiment_score_norm = round((sentiment_score + 1) * 50, 2)
         except:
             sentiment_score = 0; sentiment_score_norm = 50
+
+    # ── VIX Fear Gauge ─────────────────────────────────────────────────
+    try:
+        vix_df  = yf.download("^VIX", period="5d", progress=False)
+        if isinstance(vix_df.columns, pd.MultiIndex):
+            vix_df.columns = vix_df.columns.get_level_values(0)
+        vix     = float(vix_df["Close"].iloc[-1]) if not vix_df.empty else 20
+    except:
+        vix = 20
+
+    if ".NS" in symbol:
+        try:
+            ivix_df = yf.download("^INDIAVIX", period="5d", progress=False)
+            if isinstance(ivix_df.columns, pd.MultiIndex):
+                ivix_df.columns = ivix_df.columns.get_level_values(0)
+            vix = float(ivix_df["Close"].iloc[-1]) if not ivix_df.empty else vix
+        except:
+            pass
+
+    vix_extreme_fear  = vix > 35
+    vix_high_fear     = vix > 25
+    vix_neutral       = 15 <= vix <= 25
+    vix_complacency   = vix < 15
+    vol_spike         = bool(latest.get("vol_spike", False))
+    vol_extreme       = bool(latest.get("vol_extreme", False))
+
+
     # ── Data ───────────────────────────────────────────────────────────
     df = get_stock_data(symbol)
     if isinstance(df.columns, pd.MultiIndex):
@@ -401,6 +520,47 @@ def predict(symbol: str = Query("AAPL")):
     mom_long       = float(latest.get("momentum_long", 0))
     close_pct_rank = float(latest.get("close_pct_rank", 0.5))
     vol_ratio      = float(latest.get("vol_ratio", 1.0))
+    vol_spike      = bool(latest.get("vol_spike", False))
+    vol_extreme    = bool(latest.get("vol_extreme", False))
+
+    # ── VIX Fear Gauge ─────────────────────────────────────────────────
+    try:
+        vix_df = yf.download("^VIX", period="5d", progress=False)
+        if isinstance(vix_df.columns, pd.MultiIndex):
+            vix_df.columns = vix_df.columns.get_level_values(0)
+        vix = float(vix_df["Close"].iloc[-1]) if not vix_df.empty else 20
+    except:
+        vix = 20
+
+    if ".NS" in symbol:
+        try:
+            ivix_df = yf.download("^INDIAVIX", period="5d", progress=False)
+            if isinstance(ivix_df.columns, pd.MultiIndex):
+                ivix_df.columns = ivix_df.columns.get_level_values(0)
+            vix = float(ivix_df["Close"].iloc[-1]) if not ivix_df.empty else vix
+        except:
+            pass
+
+    vix_extreme_fear = vix > 35
+    # ── Elder Triple Screen ───────────────────────────────────────────
+    triple_screen_buy  = bool(latest.get("triple_screen_buy", False))
+    triple_screen_sell = bool(latest.get("triple_screen_sell", False))
+    weekly_bull_tide   = bool(latest.get("weekly_bull_tide", False))
+    weekly_bear_tide   = bool(latest.get("weekly_bear_tide", False))
+    weekly_tide_rising = bool(latest.get("weekly_tide_rising", False))
+    daily_wave_buy     = bool(latest.get("daily_wave_buy", False))
+    daily_wave_sell    = bool(latest.get("daily_wave_sell", False))
+
+    # ── Weinstein Stage ───────────────────────────────────────────────
+    weinstein_stage1   = bool(latest.get("weinstein_stage1", False))
+    weinstein_stage2   = bool(latest.get("weinstein_stage2", False))
+    weinstein_stage3   = bool(latest.get("weinstein_stage3", False))
+    weinstein_stage4   = bool(latest.get("weinstein_stage4", False))
+    weinstein_breakout = bool(latest.get("weinstein_breakout", False))
+    cup_and_handle = bool(latest.get("cup_and_handle", False))
+    vix_high_fear    = vix > 25
+    vix_neutral      = 15 <= vix <= 25
+    vix_complacency  = vix < 15
     vol_breakout       = bool(latest.get("vol_breakout", False))
     adx_rising         = bool(latest.get("ADX_rising", True))
     bearish_divergence = bool(latest.get("bearish_divergence", False))
@@ -593,6 +753,73 @@ def predict(symbol: str = Query("AAPL")):
     # the company can't sell what it's making = trouble ahead
     # This appears in financials BEFORE earnings disappoint
     # One of the most reliable pre-crash signals in consumer/retail stocks
+
+    # ════════════════════════════════════════════════════════════════
+    # PHILIP FISHER — Common Stocks and Uncommon Profits
+    # Quality filters — find truly outstanding businesses
+    # ════════════════════════════════════════════════════════════════
+    try:
+        # R&D Investment — Fisher Point 2 & 3
+        # Companies spending 8%+ revenue on R&D = building future moats
+        rd_expense   = float(lynch_info.get("researchDevelopment", 0) or 0)
+        total_rev    = float(lynch_info.get("totalRevenue", 1) or 1)
+        rd_ratio     = (rd_expense / total_rev * 100) if total_rev > 0 else 0
+        rd_investing = rd_ratio > 5    # 5%+ R&D = investing in future
+        rd_heavy     = rd_ratio > 10   # 10%+ = serious moat building
+
+        # Revenue per Employee — Fisher Point 4 (sales efficiency)
+        employees      = float(lynch_info.get("fullTimeEmployees", 1) or 1)
+        rev_per_emp    = (total_rev / employees) if employees > 0 else 0
+        # Normalize — above $500k per employee = efficient
+        efficient_sales = rev_per_emp > 500_000
+
+        # Operating Cash Flow Quality — Fisher Point 10
+        # If OCF > Net Income consistently = real earnings, not accounting tricks
+        op_cashflow  = float(lynch_info.get("operatingCashflow", 0) or 0)
+        net_income   = float(lynch_info.get("netIncomeToCommon", 1) or 1)
+        cashflow_quality = (op_cashflow > net_income * 0.8) if net_income > 0 else False
+        cashflow_danger  = (op_cashflow < net_income * 0.3) if net_income > 0 else False
+
+        # Capex Investment — Fisher Point 12 (long-range thinking)
+        capex        = abs(float(lynch_info.get("capitalExpenditures", 0) or 0))
+        capex_ratio  = (capex / total_rev * 100) if total_rev > 0 else 0
+        investing_future = capex_ratio > 3   # 3%+ capex = investing in growth
+
+        # Free Cash Flow — Fisher Point 13 (can fund growth internally)
+        free_cashflow    = op_cashflow - capex
+        fcf_positive     = free_cashflow > 0
+        fcf_strong       = free_cashflow > net_income * 0.8 if net_income > 0 else False
+
+        # Fisher Scuttlebutt Score (0-6) — composite quality score
+        fisher_score = sum([
+            rd_investing,        # investing in future
+            efficient_sales,     # sales efficiency
+            cashflow_quality,    # real earnings
+            investing_future,    # capex signal
+            fcf_positive,        # generates cash
+            margin_healthy,      # from Lynch block above
+        ])
+        fisher_outstanding = fisher_score >= 5  # 5+/6 = outstanding business
+        fisher_good        = fisher_score >= 3  # 3+/6 = good business
+        fisher_weak        = fisher_score <= 1  # 1-/6 = weak business
+
+    except:
+        rd_ratio          = 0
+        rd_investing      = False
+        rd_heavy          = False
+        efficient_sales   = False
+        cashflow_quality  = False
+        cashflow_danger   = False
+        capex_ratio       = 0
+        investing_future  = False
+        free_cashflow     = 0
+        fcf_positive      = False
+        fcf_strong        = False
+        fisher_score      = 0
+        fisher_outstanding = False
+        fisher_good       = False
+        fisher_weak       = False
+
     try:
         bs          = lynch_ticker.quarterly_balance_sheet
         rev         = lynch_ticker.quarterly_financials
@@ -680,6 +907,12 @@ def predict(symbol: str = Query("AAPL")):
     bars_held    = tracker.get("bars_held", 0)
     entry_price  = tracker.get("entry_price", price)
     peak_profit  = tracker.get("peak_profit", 0.0)
+    direction    = tracker.get("direction", "")
+
+    # ── O'Neil 20-25% Profit Take Rule ───────────────────────────────
+    profit_pct           = ((price - entry_price) / entry_price * 100) if entry_price > 0 and direction == "BUY" else 0
+    oneil_profit_target  = profit_pct >= 20
+    oneil_hold_exception = profit_pct >= 20 and bars_held <= 3
     direction    = tracker.get("direction", "")
 
     current_profit = (price - entry_price) if direction == "BUY" else (entry_price - price) if direction == "SELL" else 0.0
@@ -862,12 +1095,74 @@ def predict(symbol: str = Query("AAPL")):
     if inventory_warning:
         signals.append("⚠️ Inventory Growing Faster Than Revenue — Early Warning [Lynch]"); score -= 3
 
+    # ── Elder Triple Screen signals ───────────────────────────────────
+    if triple_screen_buy:
+        signals.append("✅ Elder Triple Screen BUY — All 3 Timeframes Aligned [Elder]"); score += 4
+    elif weekly_bull_tide and daily_wave_buy:
+        signals.append("Elder Screen 1+2 BUY — Weekly Bull + Daily Pullback [Elder]"); score += 2
+    elif weekly_bull_tide:
+        signals.append("Elder Weekly Bull Tide — Trade Long Only [Elder]"); score += 1
+    if triple_screen_sell:
+        signals.append("✅ Elder Triple Screen SELL — All 3 Timeframes Aligned [Elder]"); score -= 4
+    elif weekly_bear_tide and daily_wave_sell:
+        signals.append("Elder Screen 1+2 SELL — Weekly Bear + Daily Bounce [Elder]"); score -= 2
+
+    # ── Weinstein Stage signals ───────────────────────────────────────
+    if weinstein_stage2:
+        signals.append("Stage 2 Advancing — Weinstein Prime Buy Zone"); score += 3
+    if weinstein_breakout:
+        signals.append("Weinstein Stage 2 Breakout with Volume — Strongest Signal"); score += 2
+    if cup_and_handle:
+        signals.append("Cup and Handle Breakout [O'Neil]"); score += 3
+    if weinstein_stage1:
+        signals.append("Stage 1 Basing — Weinstein Wait for Breakout"); score += 0
+    if weinstein_stage3:
+        signals.append("⚠️ Stage 3 Topping — Weinstein Reduce Position"); score -= 2
+    if weinstein_stage4:
+        signals.append("⛔ Stage 4 Declining — Weinstein Never Buy"); score -= 4
+
+    # ── Fisher signals ─────────────────────────────────────────────────
+    if fisher_outstanding:
+        signals.append(f"⭐ Fisher Score {fisher_score}/6 — Outstanding Business Quality [Fisher]"); score += 4
+    elif fisher_good:
+        signals.append(f"Fisher Score {fisher_score}/6 — Good Business Quality [Fisher]"); score += 2
+    elif fisher_weak:
+        signals.append(f"Fisher Score {fisher_score}/6 — Weak Business Quality [Fisher]"); score -= 2
+    if rd_heavy:
+        signals.append(f"R&D {rd_ratio:.1f}% of Revenue — Heavy Moat Building [Fisher]"); score += 2
+    elif rd_investing:
+        signals.append(f"R&D {rd_ratio:.1f}% of Revenue — Investing in Future [Fisher]"); score += 1
+    if cashflow_quality:
+        signals.append("Cash Flow > Net Income — High Earnings Quality [Fisher]"); score += 2
+    if cashflow_danger:
+        signals.append("⚠️ Cash Flow << Net Income — Earnings Quality Risk [Fisher]"); score -= 3
+    if fcf_strong:
+        signals.append("Strong Free Cash Flow — Can Fund Growth Internally [Fisher]"); score += 1
+    if efficient_sales:
+        signals.append("High Revenue per Employee — Sales Efficiency [Fisher]"); score += 1
+
+    # ── VIX Fear Gauge signals ─────────────────────────────────────────
+    if vix_extreme_fear:
+        signals.append(f"🔥 VIX {vix:.1f} — Extreme Fear — Contrarian BUY Zone"); score += 3
+    elif vix_high_fear:
+        signals.append(f"⚠️ VIX {vix:.1f} — High Fear — Elevated Opportunity"); score += 1
+    elif vix_complacency:
+        signals.append(f"VIX {vix:.1f} — Complacency — Market Top Risk"); score -= 1
+    if vol_extreme:
+        signals.append("Volatility Extreme — Capitulation Setup"); score += 2
+    elif vol_spike:
+        signals.append("Volatility Spike — Potential Reversal Zone"); score += 1
+
     # Exit signals
     if three_up_closes:      signals.append("⚠️ 3 Consecutive Up Closes — Exit Signal [Davey #6]")
     if three_down_closes:    signals.append("⚠️ 3 Consecutive Down Closes — Exit Signal [Davey #6]")
     if timed_exit_triggered: signals.append(f"⚠️ Held {bars_held} days — Timed Exit [Davey #3]")
     if gave_back_too_much:   signals.append("⚠️ Gave back peak profit — Exit [Davey #8/#11]")
-
+    if oneil_profit_target and not oneil_hold_exception:
+        signals.append(f"💰 +{profit_pct:.1f}% Profit — O'Neil Take Profits Zone"); score += 0
+    if oneil_hold_exception:
+        signals.append(f"🚀 +{profit_pct:.1f}% in {bars_held} days — O'Neil Hold Exception (fast mover)")
+        
     technical_score = round(((score + 12) / 24) * 100, 2)
     confidence = round(0.5 * ml_confidence + 0.3 * technical_score + 0.2 * sentiment_score_norm, 2)
 
@@ -889,6 +1184,14 @@ def predict(symbol: str = Query("AAPL")):
     elif weinstein_stage4:
         prediction = "HOLD"
 
+    # L3b: Weinstein Stage 3 — topping, don't enter new longs
+    elif weinstein_stage3 and regime == "TREND_UP":
+        prediction = "HOLD"
+
+    # L3c: Elder weekly bear tide — no new buys against weekly trend
+    elif weekly_bear_tide and regime == "TREND_UP":
+        prediction = "HOLD"
+
     # L4: Lynch Debt Danger — never buy companies with massive debt
     # A company with debt/equity above 2 can blow up regardless of technicals
     elif debt_danger:
@@ -896,6 +1199,10 @@ def predict(symbol: str = Query("AAPL")):
 
     # L5: Lynch Declining Revenue — never buy shrinking businesses
     elif lynch_category == "DECLINING":
+        prediction = "HOLD"
+    
+    # L6: Fisher cash flow danger — earnings not backed by real cash
+    elif cashflow_danger and prediction == "BUY":
         prediction = "HOLD"
 
     # L4: Minervini Trend Template — need at least 6/9 for any buy signal
@@ -921,6 +1228,14 @@ def predict(symbol: str = Query("AAPL")):
                 if bull_tail_bar and score_ml >= 0.5: buy = True
                 # G: VCP breakout — Minervini's highest probability setup
                 if vcp_setup and vol_breakout and trend_template: buy = True
+                # H: VIX extreme fear + stock oversold = best entries
+                # Market panic creates best swing trade entries
+                if vix_extreme_fear and rsi < 35 and score_ml >= 0.5: buy = True
+                # I: Elder Triple Screen — all 3 timeframes aligned
+                # This is the highest conviction signal in the system
+                if triple_screen_buy and weinstein_stage2: buy = True
+                # J: Cup and Handle breakout — O'Neil classic pattern
+                if cup_and_handle and trend_score >= 6: buy = True
                 if buy: prediction = "BUY"
 
         # ── TREND_DOWN ────────────────────────────────────────────────
@@ -944,12 +1259,16 @@ def predict(symbol: str = Query("AAPL")):
             elif rsi > 70:                                         prediction = "SELL"
             elif zscore_oversold and rsi < 40:                     prediction = "BUY"
             elif zscore_overbought and rsi > 60:                   prediction = "SELL"
+            # VIX extreme fear + oversold = highest probability reversal
+            elif vix_extreme_fear and rsi < 40 and zscore_oversold: prediction = "BUY"
 
         # ── Exit overrides ────────────────────────────────────────────
         if prediction == "BUY"  and three_down_closes:                   prediction = "HOLD"
         if prediction == "SELL" and three_up_closes:                      prediction = "HOLD"
         if prediction == "BUY"  and pct_exit_long and bars_held > 5:     prediction = "HOLD"
         if gave_back_too_much:                                            prediction = "HOLD"
+        # O'Neil profit take — exit at 20-25% unless fast mover
+        if oneil_profit_target and not oneil_hold_exception:              prediction = "HOLD"
         if prediction == "BUY"  and bearish_divergence:                   prediction = "HOLD"
         if prediction == "SELL" and bullish_divergence:                   prediction = "HOLD"
 
@@ -998,7 +1317,15 @@ def predict(symbol: str = Query("AAPL")):
     # ── Trade plan ────────────────────────────────────────────────────
     support    = float(df["Low"].rolling(20).min().iloc[-1])
     resistance = float(df["High"].rolling(20).max().iloc[-1])
-    capital    = 10000; risk_per_trade = 0.02
+    capital        = 10000
+    # Tharp position sizing — dynamic based on market type
+    # Volatile markets = smaller size, quiet markets = normal size
+    if vol_extreme:
+        risk_per_trade = 0.01   # 1% in extreme volatility
+    elif vol_spike:
+        risk_per_trade = 0.015  # 1.5% in high volatility
+    else:
+        risk_per_trade = 0.02   # 2% normal conditions
 
     if prediction == "BUY":
         entry = price; stop_loss = round(price - 1.5*atr, 2); target = round(price + 2.0*atr, 2)
@@ -1051,9 +1378,19 @@ def predict(symbol: str = Query("AAPL")):
         "confidence_breakdown": {"ml_confidence": ml_confidence,
                                  "technical_score": technical_score, "agreement": agreement},
         "signals": signals,
-        "trade_plan": {"entry": entry, "stop_loss": stop_loss, "target": target,
-                       "risk_reward": rr, "position_size": position_size,
-                       "capital_used": capital_used, "risk_per_trade_pct": 2},
+        "trade_plan": {
+            "entry":             entry,
+            "stop_loss":         stop_loss,
+            "target":            target,
+            "risk_reward":       rr,
+            "position_size":     position_size,
+            "capital_used":      capital_used,
+            "risk_per_trade_pct": int(risk_per_trade * 100),
+            # Tharp R-Multiple framework
+            "r_risk":   round(abs(entry - stop_loss), 2) if prediction != "HOLD" else 0,
+            "r_target": round(abs(target - entry) / abs(entry - stop_loss), 2) if prediction != "HOLD" and abs(entry - stop_loss) > 0 else 0,
+            "tharp_note": f"Risk 1R to make {rr}R" if prediction != "HOLD" else "No trade",
+        },
         "ai_analysis": ai_analysis,
         "sentiment": {"score_raw": sentiment_score, "score_normalized": sentiment_score_norm},
         "breakout": {"recent_high": recent_high, "recent_low": recent_low,
@@ -1083,6 +1420,13 @@ def predict(symbol: str = Query("AAPL")):
             "market_top_warning": market_top_warning, "follow_through": follow_through,
             "institutional_buying": institutional_buying,
             "trailing_stop": round(price-(2.0*atr),2) if prediction=="BUY" else round(price+(2.0*atr),2) if prediction=="SELL" else "-",
+            "vix": round(vix, 2),
+            "vix_zone": "EXTREME_FEAR" if vix_extreme_fear else "HIGH_FEAR" if vix_high_fear else "COMPLACENCY" if vix_complacency else "NEUTRAL",
+            "triple_screen_buy":  triple_screen_buy,
+            "triple_screen_sell": triple_screen_sell,
+            "weekly_bull_tide":   weekly_bull_tide,
+            "weinstein_stage":    1 if weinstein_stage1 else 2 if weinstein_stage2 else 3 if weinstein_stage3 else 4 if weinstein_stage4 else 0,
+            "weinstein_breakout": weinstein_breakout,
             # Lynch fundamental data — shown on frontend
             "lynch_data": {
                 "peg_ratio":        round(peg_ratio, 2) if peg_ratio < 999 else "N/A",
@@ -1096,6 +1440,11 @@ def predict(symbol: str = Query("AAPL")):
                 "cash_per_share":   round(cash_per_share, 2),
                 "buyback_signal":   buyback_signal,
                 "inventory_warning": inventory_warning,
+                "fisher_score":       fisher_score,
+                "fisher_quality":     "OUTSTANDING" if fisher_outstanding else "GOOD" if fisher_good else "WEAK",
+                "cashflow_quality":   cashflow_quality,
+                "rd_ratio":           round(rd_ratio, 1),
+                "free_cashflow":      round(free_cashflow, 0),
             },
             "trend_template": trend_template,
             "trend_score": f"{trend_score}/9",
@@ -1385,6 +1734,134 @@ def get_paper_trades():
 def paper_portfolio():
     return {"paper_balance": round(paper_balance,2),
             "open_positions": len(open_positions), "positions": open_positions[-10:]}
+
+@app.get("/expectancy")
+def get_expectancy(symbol: str = "AAPL"):
+    """
+    Van Tharp — R-Multiple and Expectancy Calculator
+    Shows real edge of the system on this stock
+    """
+    df = get_stock_data(symbol)
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    df = df.loc[:, ~df.columns.duplicated()]
+    if df.empty: return {"error": "Invalid symbol"}
+    df = prepare_features(df)
+    if len(df) < 100: return {"error": "Not enough data"}
+
+    r_multiples = []
+    wins = losses = 0
+
+    for i in range(50, len(df) - 6):
+        row     = df.iloc[i]
+        price   = float(row["Close"])
+        atr     = float(row["ATR"]) if "ATR" in row else price * 0.02
+
+        # Entry and stops using ATR
+        stop_loss = price - 1.5 * atr
+        target    = price + 2.0 * atr
+        risk_1r   = price - stop_loss   # 1R in price terms
+
+        if risk_1r <= 0: continue
+
+        # Check what actually happened over next 5 days
+        future_prices = [float(df.iloc[i+j]["Close"]) for j in range(1, 6)]
+        max_gain = max(future_prices) - price
+        max_loss = min(future_prices) - price
+
+        # Did it hit target or stop first?
+        hit_target = max_gain >= (target - price)
+        hit_stop   = max_loss  <= (stop_loss - price)
+
+        if hit_target and not hit_stop:
+            r = (target - price) / risk_1r  # positive R
+            wins += 1
+        elif hit_stop:
+            r = (stop_loss - price) / risk_1r  # negative R (between -1 and -2)
+            losses += 1
+        else:
+            # Neither hit — use actual 5-day return
+            r = (future_prices[-1] - price) / risk_1r
+            if r > 0: wins += 1
+            else:     losses += 1
+
+        r_multiples.append(round(r, 3))
+
+    if not r_multiples:
+        return {"error": "Not enough trades"}
+
+    total      = len(r_multiples)
+    avg_r      = sum(r_multiples) / total
+    std_r      = float(np.std(r_multiples))
+    win_r      = [r for r in r_multiples if r > 0]
+    loss_r     = [r for r in r_multiples if r <= 0]
+    avg_win_r  = sum(win_r) / len(win_r)   if win_r  else 0
+    avg_loss_r = sum(loss_r)/ len(loss_r)  if loss_r else 0
+    win_rate   = wins / total * 100
+
+    # SQN — System Quality Number (Tharp)
+    # > 2.0 good, > 3.0 excellent, > 5.0 superb
+    sqn = round((avg_r / std_r) * (total ** 0.5), 2) if std_r > 0 else 0
+
+    # Expectancy
+    expectancy = round(avg_r, 3)
+
+    # Profit factor
+    gross_wins   = sum(r for r in r_multiples if r > 0)
+    gross_losses = abs(sum(r for r in r_multiples if r <= 0))
+    profit_factor = round(gross_wins / gross_losses, 2) if gross_losses > 0 else 999
+
+    # Market type for this stock
+    latest_vol = float(df["realized_vol_20"].iloc[-1]) if "realized_vol_20" in df.columns else 0
+    avg_vol    = float(df["realized_vol_20"].rolling(60).mean().iloc[-1]) if "realized_vol_20" in df.columns else 0
+    ma20       = float(df["MA20"].iloc[-1])
+    ma50       = float(df["MA50"].iloc[-1])
+
+    if ma20 > ma50:
+        trend = "BULL"
+    elif ma20 < ma50:
+        trend = "BEAR"
+    else:
+        trend = "SIDEWAYS"
+
+    if latest_vol > avg_vol * 1.3:
+        vol_type = "VOLATILE"
+    else:
+        vol_type = "QUIET"
+
+    market_type = f"{vol_type}_{trend}"
+
+    # Recommended position sizing
+    if sqn >= 3.0:
+        recommended_risk = "2.0% per trade (system is excellent)"
+    elif sqn >= 2.0:
+        recommended_risk = "1.5% per trade (system is good)"
+    elif sqn >= 1.0:
+        recommended_risk = "1.0% per trade (system is marginal)"
+    else:
+        recommended_risk = "0.5% or stop trading (system not working in current market)"
+
+    return {
+        "symbol":          symbol,
+        "total_trades":    total,
+        "win_rate":        round(win_rate, 2),
+        "expectancy_r":    expectancy,
+        "expectancy_note": f"On average make {expectancy:.2f}R per trade",
+        "avg_win_r":       round(avg_win_r, 2),
+        "avg_loss_r":      round(avg_loss_r, 2),
+        "profit_factor":   profit_factor,
+        "sqn":             sqn,
+        "sqn_rating":      "SUPERB" if sqn > 5 else "EXCELLENT" if sqn > 3 else "GOOD" if sqn > 2 else "MARGINAL" if sqn > 1 else "POOR",
+        "market_type":     market_type,
+        "recommended_risk_pct": recommended_risk,
+        "r_distribution": {
+            "best_trade":  round(max(r_multiples), 2),
+            "worst_trade": round(min(r_multiples), 2),
+            "avg":         round(avg_r, 3),
+            "std_dev":     round(std_r, 3),
+        },
+        "tharp_insight": f"Win rate {win_rate:.0f}% with {avg_win_r:.1f}R avg win vs {avg_loss_r:.1f}R avg loss = {'positive' if expectancy > 0 else 'NEGATIVE'} expectancy"
+    }
 
 def update_model_performance(symbol, last_preds, next_price):
     global model_performance, model_weights
