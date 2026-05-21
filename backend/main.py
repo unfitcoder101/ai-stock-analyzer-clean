@@ -954,8 +954,13 @@ def predict(symbol: str = Query("AAPL")):
 
     # ── ML ─────────────────────────────────────────────────────────────
     if dt_model is None: return {"error": "Models not trained yet"}
-    feat_df  = pd.DataFrame([latest[["RSI","MA20","MA50","momentum","volatility"]]])
-    features = scaler.transform(feat_df)
+    feat_cols = ["RSI","MA20","MA50","MA150","MA200",
+                 "momentum","momentum_short","volatility",
+                 "ATR","ADX","BB_pos","vol_ratio","zscore",
+                 "trend_score","MFI","stoch_k"]
+    feat_cols = [c for c in feat_cols if c in latest.index]
+    feat_df   = pd.DataFrame([latest[feat_cols]])
+    features  = scaler.transform(feat_df)
     dt_pred  = dt_model.predict(features)[0]
     rf_pred  = rf_model.predict(features)[0]
     lr_pred  = lr_model.predict(features)[0]
@@ -972,8 +977,7 @@ def predict(symbol: str = Query("AAPL")):
                            lr_prob*model_weights["lr"] + xgb_prob*model_weights["xgb"]) * 100, 2)
 
     shap_values = explainer.shap_values(features)[0]
-    feat_names  = ["RSI","MA20","MA50","momentum","volatility"]
-    shap_sorted = dict(sorted({feat_names[i]: float(shap_values[i]) for i in range(5)}.items(),
+    shap_sorted = dict(sorted({feat_cols[i]: float(shap_values[i]) for i in range(len(feat_cols))}.items(),
                                key=lambda x: abs(x[1]), reverse=True))
     votes     = dt_pred + rf_pred + lr_pred + xgb_pred
     agreement = f"{votes}/4 models bullish"
