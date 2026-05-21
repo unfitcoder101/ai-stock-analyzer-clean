@@ -450,7 +450,7 @@ def predict(symbol: str = Query("AAPL")):
 
     # ── Sentiment ──────────────────────────────────────────────────────
     try:
-        res = requests.get(f"http://127.0.0.1:8001/sentiment?symbol={symbol}", timeout=3)
+        res = requests.get(f"https://stocksignal-sentiment.onrender.com/sentiment?symbol={symbol}", timeout=5)
         sentiment_score      = res.json().get("score", 0)
         sentiment_score_norm = round((sentiment_score + 1) * 50, 2)
     except:
