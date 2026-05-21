@@ -954,8 +954,7 @@ def predict(symbol: str = Query("AAPL")):
 
     # ── ML ─────────────────────────────────────────────────────────────
     if dt_model is None: return {"error": "Models not trained yet"}
-    feat_cols = ["RSI","MA20","MA50","MA150","MA200",
-                 "momentum","momentum_short","volatility",
+    feat_cols = ["RSI","MA20","MA50","momentum","volatility",
                  "ATR","ADX","BB_pos","vol_ratio","zscore",
                  "trend_score","MFI","stoch_k"]
     feat_cols = [c for c in feat_cols if c in latest.index]
