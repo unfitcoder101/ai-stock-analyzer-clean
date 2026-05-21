@@ -402,7 +402,7 @@ def _train_from_scratch():
     for m in [dt_model, rf_model, lr_model, xgb_model]:
         m.fit(X_scaled, y)
     explainer = shap.TreeExplainer(xgb_model)
-   import os
+    import os
     base = os.path.dirname(os.path.abspath(__file__))
     joblib.dump(dt_model,  os.path.join(base, "dt.pkl"))
     joblib.dump(rf_model,  os.path.join(base, "rf.pkl"))
