@@ -342,12 +342,15 @@ def prepare_features(df):
 def load_models():
     global dt_model, rf_model, lr_model, xgb_model, scaler, explainer
     try:
-        dt_model  = joblib.load("dt.pkl")
-        rf_model  = joblib.load("rf.pkl")
-        lr_model  = joblib.load("lr.pkl")
-        xgb_model = joblib.load("xgb.pkl")
-        scaler    = joblib.load("scaler.pkl")
-        explainer = joblib.load("explainer.pkl")
+        
+        import os
+        base = os.path.dirname(os.path.abspath(__file__))
+        dt_model  = joblib.load(os.path.join(base, "dt.pkl"))
+        rf_model  = joblib.load(os.path.join(base, "rf.pkl"))
+        lr_model  = joblib.load(os.path.join(base, "lr.pkl"))
+        xgb_model = joblib.load(os.path.join(base, "xgb.pkl"))
+        scaler    = joblib.load(os.path.join(base, "scaler.pkl"))
+        explainer = joblib.load(os.path.join(base, "explainer.pkl"))
         print("✅ Pre-trained models loaded in seconds")
         print(f"✅ Ready to serve signals")
     except Exception as e:
@@ -399,9 +402,14 @@ def _train_from_scratch():
     for m in [dt_model, rf_model, lr_model, xgb_model]:
         m.fit(X_scaled, y)
     explainer = shap.TreeExplainer(xgb_model)
-    joblib.dump(dt_model,"dt.pkl"); joblib.dump(rf_model,"rf.pkl")
-    joblib.dump(lr_model,"lr.pkl"); joblib.dump(xgb_model,"xgb.pkl")
-    joblib.dump(scaler,"scaler.pkl")
+   import os
+    base = os.path.dirname(os.path.abspath(__file__))
+    joblib.dump(dt_model,  os.path.join(base, "dt.pkl"))
+    joblib.dump(rf_model,  os.path.join(base, "rf.pkl"))
+    joblib.dump(lr_model,  os.path.join(base, "lr.pkl"))
+    joblib.dump(xgb_model, os.path.join(base, "xgb.pkl"))
+    joblib.dump(scaler,    os.path.join(base, "scaler.pkl"))
+    print("✅ Models trained and saved")
     print("✅ Models trained and saved")
 
 
