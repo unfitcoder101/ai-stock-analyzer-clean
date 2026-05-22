@@ -347,6 +347,17 @@ def prepare_features(df):
     df["box_bottom"]   = df["Low"].rolling(20).min()
     df["box_size"]     = (df["box_top"] - df["box_bottom"]) / df["box_bottom"] * 100
     df["box_tight"]    = df["box_size"] < 15          # box less than 15% wide = consolidating
+    
+    # ── Williams %R — Larry Williams ──────────────────────────────────
+    # More sensitive than RSI — catches reversals earlier
+    # -80 to -100 = oversold = BUY zone
+    # -0  to -20  = overbought = SELL zone
+    highest_14w = df["High"].rolling(14).max()
+    lowest_14w  = df["Low"].rolling(14).min()
+    df["williams_r"] = -100 * (highest_14w - df["Close"]) / (highest_14w - lowest_14w).replace(0, np.nan)
+    df["williams_oversold"]   = df["williams_r"] < -80
+    df["williams_overbought"] = df["williams_r"] > -20
+
     # ── 52-Week High Breakout — O'Neil strongest signal ───────────────
     # New 52-week high on heavy volume = institutional accumulation
     # Stocks at 52-week highs go higher 70% of the time
@@ -644,6 +655,9 @@ def predict(symbol: str = Query("AAPL")):
     weinstein_breakout = bool(latest.get("weinstein_breakout", False))
     cup_and_handle = bool(latest.get("cup_and_handle", False))
     new_52w_high  = bool(latest.get("new_52w_high", False))
+    williams_r          = float(latest.get("williams_r", -50))
+    williams_oversold   = bool(latest.get("williams_oversold", False))
+    williams_overbought = bool(latest.get("williams_overbought", False))
     breakout_52w  = bool(latest.get("breakout_52w", False))
 
     # ── Darvas Box ────────────────────────────────────────────────────
@@ -1283,6 +1297,13 @@ def predict(symbol: str = Query("AAPL")):
         signals.append("Volatility Extreme — Capitulation Setup"); score += 2
     elif vol_spike:
         signals.append("Volatility Spike — Potential Reversal Zone"); score += 1
+    
+    # ── Williams %R signals ───────────────────────────────────────────
+    if williams_oversold:
+        signals.append(f"Williams %R {williams_r:.0f} — Oversold BUY Zone [Williams]"); score += 2
+    elif williams_overbought:
+        signals.append(f"Williams %R {williams_r:.0f} — Overbought SELL Zone [Williams]"); score -= 2
+
     # ── Earnings Surprise signals ─────────────────────────────────────
     if earnings_beat_big:
         signals.append(f"💥 Earnings Beat +{surprise_pct:.0f}% Surprise — Post-Earnings Drift"); score += 4
@@ -1423,6 +1444,8 @@ def predict(symbol: str = Query("AAPL")):
                 if livermore_breakout and weinstein_stage2 and score_ml >= 0.5: buy = True
                 # M: 52-week high breakout — statistically strongest signal
                 if breakout_52w and score_ml >= 0.5: buy = True
+                # N: Williams %R oversold in uptrend = high probability entry
+                if williams_oversold and weekly_bull_tide and score_ml >= 0.5: buy = True
                 if buy: prediction = "BUY"
 
         # ── TREND_DOWN ────────────────────────────────────────────────
