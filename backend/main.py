@@ -1249,6 +1249,14 @@ def predict(symbol: str = Query("AAPL")):
     elif vol_spike:
         signals.append("Volatility Spike — Potential Reversal Zone"); score += 1
     
+    # ── Relative Strength signals ─────────────────────────────────────
+    if rs_leader:
+        signals.append(f"⭐ RS Leader +{rs_rating}% vs Index — Outperforming [O'Neil]"); score += 3
+    elif rs_laggard:
+        signals.append(f"RS Laggard {rs_rating}% vs Index — Underperforming [O'Neil]"); score -= 2
+    else:
+        signals.append(f"RS Neutral {rs_rating}% vs Index")
+
     # ── Sector Rotation signals ───────────────────────────────────────
     if sector_strong and sector_uptrend:
         signals.append(f"🚀 Sector Uptrend +{sec_momentum:.1f}% — Tide Rising"); score += 2
@@ -1256,6 +1264,9 @@ def predict(symbol: str = Query("AAPL")):
         signals.append(f"⚠️ Sector Downtrend {sec_momentum:.1f}% — Tide Falling"); score -= 2
     elif sector_downtrend:
         signals.append("Sector in Downtrend — Headwind"); score -= 1
+    # L3e: RS Laggard — never buy stocks underperforming their index
+    elif rs_laggard and regime == "TREND_UP":
+        prediction = "HOLD"
 
     # ── Darvas Box signals ────────────────────────────────────────────
     if darvas_breakout_up:
@@ -1400,6 +1411,30 @@ def predict(symbol: str = Query("AAPL")):
         if prediction == "BUY"  and bearish_divergence:                   prediction = "HOLD"
         if prediction == "SELL" and bullish_divergence:                   prediction = "HOLD"
 
+    # ── Relative Strength vs Index (O'Neil #1 filter) ─────────────────
+    # Is this stock outperforming its index over last 3 months?
+    # Leaders outperform BEFORE they make big moves
+    # RS Rating above 80 = top 20% of all stocks = leader
+    try:
+        index_sym = "^NSEI" if ".NS" in symbol else "^GSPC"
+        idx_df    = yf.download(index_sym, period="3mo", progress=False)
+        stk_df    = yf.download(symbol, period="3mo", progress=False)
+        if not idx_df.empty and not stk_df.empty:
+            if isinstance(idx_df.columns, pd.MultiIndex):
+                idx_df.columns = idx_df.columns.get_level_values(0)
+            if isinstance(stk_df.columns, pd.MultiIndex):
+                stk_df.columns = stk_df.columns.get_level_values(0)
+            idx_return  = (float(idx_df["Close"].iloc[-1]) - float(idx_df["Close"].iloc[0])) / float(idx_df["Close"].iloc[0]) * 100
+            stk_return  = (float(stk_df["Close"].iloc[-1]) - float(stk_df["Close"].iloc[0])) / float(stk_df["Close"].iloc[0]) * 100
+            rs_vs_index = stk_return - idx_return
+            rs_leader   = rs_vs_index > 10   # outperforming by 10%+ = leader
+            rs_laggard  = rs_vs_index < -10  # underperforming by 10%+ = avoid
+            rs_rating   = round(stk_return - idx_return, 1)
+        else:
+            rs_vs_index = 0; rs_leader = False; rs_laggard = False; rs_rating = 0
+    except:
+        rs_vs_index = 0; rs_leader = False; rs_laggard = False; rs_rating = 0
+
     # ── Sector Rotation Filter ────────────────────────────────────────
     # 3 out of 4 stocks follow their sector
     # Only buy stocks in sectors that are outperforming
@@ -1450,7 +1485,7 @@ def predict(symbol: str = Query("AAPL")):
     except:
         sector_uptrend = True; sector_downtrend = False
         sector_strong = False; sector_weak = False; sec_momentum = 0
-        
+
     # ── Standard filters ──────────────────────────────────────────────
     if confidence < 52:    prediction = "HOLD"
     if volatility < 0.005: prediction = "HOLD"
@@ -1634,6 +1669,9 @@ def predict(symbol: str = Query("AAPL")):
             "ma200": round(ma200, 2),
             "sector_uptrend":  sector_uptrend,
             "sector_momentum": round(sec_momentum, 1),
+            "rs_vs_index":  rs_rating,
+            "rs_leader":    rs_leader,
+            "rs_laggard":   rs_laggard,
             "darvas_breakout_up":   darvas_breakout_up,
             "darvas_inside_box":    inside_box,
             "darvas_box_top":       round(box_top, 2),
