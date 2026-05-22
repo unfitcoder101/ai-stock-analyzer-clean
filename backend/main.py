@@ -28,6 +28,10 @@ model_performance = {"dt": [], "rf": [], "lr": [], "xgb": []}
 last_trade_time = None
 paper_trades = []; paper_balance = 10000; open_positions = []
 position_tracker = {}
+# Cache fundamentals — prevents yfinance rate limiting
+_fundamental_cache = {}
+_cache_timestamp   = {}
+CACHE_TTL          = 3600  # 1 hour
 
 app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
@@ -634,23 +638,30 @@ def predict(symbol: str = Query("AAPL")):
     # Fundamental quality checks before any trade
     # These run BEFORE O'Neil checks — bad fundamentals = no trade
     # ════════════════════════════════════════════════════════════════
-    try:
-        lynch_ticker = yf.Ticker(symbol)
-        lynch_info   = lynch_ticker.info or {}
+    # Check cache first
+    import time
+    now = time.time()
+    if symbol in _fundamental_cache and (now - _cache_timestamp.get(symbol, 0)) < CACHE_TTL:
+        lynch_info = _fundamental_cache[symbol]
+    else:
+        try:
+            lynch_ticker = yf.Ticker(symbol)
+            lynch_info   = lynch_ticker.info or {}
+            if lynch_info:
+                _fundamental_cache[symbol] = lynch_info
+                _cache_timestamp[symbol]   = now
+        except:
+            lynch_info = {}
 
-        # ── PEG Ratio (Lynch's most important number) ─────────────
-        # PEG = P/E divided by earnings growth rate
-        # PEG < 1.0 = undervalued relative to growth = BUY zone
-        # PEG 1-2   = fairly valued
-        # PEG > 2.0 = overvalued = avoid regardless of technicals
+    try:
         pe_ratio      = float(lynch_info.get("trailingPE", 0) or 0)
         growth_rate   = float(lynch_info.get("earningsGrowth", 0) or 0) * 100
         if pe_ratio > 0 and growth_rate > 0:
             peg_ratio = pe_ratio / growth_rate
         else:
-            peg_ratio = 999  # unknown = neutral, don't penalize
+            peg_ratio = 999
 
-        peg_undervalued = 0 < peg_ratio < 1.0    # Lynch sweet spot
+        peg_undervalued = 0 < peg_ratio < 1.0
         peg_fair        = 1.0 <= peg_ratio <= 2.0
         peg_overvalued  = peg_ratio > 2.0
 
@@ -1284,6 +1295,8 @@ def predict(symbol: str = Query("AAPL")):
         if prediction == "BUY"  and bearish_divergence:                   prediction = "HOLD"
         if prediction == "SELL" and bullish_divergence:                   prediction = "HOLD"
 
+    
+
     # ── Standard filters ──────────────────────────────────────────────
     if confidence < 52:    prediction = "HOLD"
     if volatility < 0.005: prediction = "HOLD"
@@ -1475,6 +1488,82 @@ def predict(symbol: str = Query("AAPL")):
         "market_structure": {"support": round(support,2), "resistance": round(resistance,2), "atr": round(atr,2)},
     }
 
+@app.get("/scan")
+def scan_opportunities():
+    symbols = [
+        "RELIANCE.NS","TCS.NS","HDFCBANK.NS","INFY.NS","ICICIBANK.NS",
+        "HINDUNILVR.NS","ITC.NS","SBIN.NS","BHARTIARTL.NS","KOTAKBANK.NS",
+        "LT.NS","AXISBANK.NS","MARUTI.NS","BAJFINANCE.NS","TITAN.NS",
+        "ASIANPAINT.NS","WIPRO.NS","HCLTECH.NS","SUNPHARMA.NS","ONGC.NS",
+        "NTPC.NS","POWERGRID.NS","TATASTEEL.NS","ADANIENT.NS","ADANIPORTS.NS",
+        "JSWSTEEL.NS","ULTRACEMCO.NS","NESTLEIND.NS","DRREDDY.NS","BAJAJFINSV.NS",
+        "DIVISLAB.NS","CIPLA.NS","TECHM.NS","GRASIM.NS","HEROMOTOCO.NS",
+        "EICHERMOT.NS","BRITANNIA.NS","HAVELLS.NS","PIDILITIND.NS","DABUR.NS",
+        "MARICO.NS","BERGEPAINT.NS","MUTHOOTFIN.NS","CHOLAFIN.NS","TATAMOTORS.NS",
+        "PERSISTENT.NS","COFORGE.NS","MPHASIS.NS","IRCTC.NS","RVNL.NS",
+        "SUZLON.NS","RECLTD.NS","PFC.NS","IRFC.NS","HUDCO.NS",
+        "CANBK.NS","BANKBARODA.NS","UNIONBANK.NS","TATACOMM.NS",
+        "APOLLOHOSP.NS","FORTIS.NS","LUPIN.NS","TORNTPHARM.NS","MANKIND.NS",
+        "TATAPOWER.NS","ADANIGREEN.NS","NHPC.NS","SJVN.NS","IREDA.NS",
+        "JUBLFOOD.NS","INDHOTEL.NS","NMDC.NS","HINDALCO.NS","VEDL.NS",
+        "COALINDIA.NS","ICICIPRULI.NS","SBILIFE.NS","HDFCLIFE.NS","ANGELONE.NS",
+        "AAPL","MSFT","GOOGL","AMZN","META","NVDA","TSLA","AMD","INTC","QCOM",
+        "ORCL","ADBE","CRM","PLTR","CRWD","NET","ZS","DDOG","SNOW","MDB",
+        "NFLX","SPOT","COIN","UBER","ABNB","BKNG",
+        "JPM","GS","MS","BAC","V","MA","BLK","AXP",
+        "LLY","UNH","JNJ","ABBV","MRK","AMGN","VRTX",
+        "WMT","COST","HD","MCD","SBUX","NKE","KO","PEP",
+        "XOM","CVX","BA","CAT","GE","HON","LMT",
+        "TSM","ASML","NVO","BABA","SONY",
+    ]
+
+    buy_signals  = []
+    hold_signals = []
+    errors       = []
+
+    for s in symbols:
+        try:
+            import threading
+            result = [None]
+            def run(): result[0] = predict(s)
+            t = threading.Thread(target=run)
+            t.start()
+            t.join(timeout=15)
+            res = result[0]
+            if res is None or "error" in res:
+                errors.append(s)
+                continue
+            entry = {
+                "symbol":        res["symbol"],
+                "price":         res["price"],
+                "prediction":    res["prediction"],
+                "confidence":    res["confidence"],
+                "trend_score":   res["davey_signals"].get("trend_score", "0/9"),
+                "weinstein":     res["davey_signals"].get("weinstein_stage", 0),
+                "vcp":           res["davey_signals"].get("vcp_setup", False),
+                "triple_screen": res["davey_signals"].get("triple_screen_buy", False),
+                "regime":        res["regime"],
+                "eps_growth":    res["fundamental"].get("eps_growth", 0),
+            }
+            if res["prediction"] == "BUY":
+                buy_signals.append(entry)
+            else:
+                hold_signals.append(entry)
+        except:
+            errors.append(s)
+            continue
+
+    buy_signals.sort(key=lambda x: x["confidence"], reverse=True)
+
+    return {
+        "scan_time":      str(datetime.now()),
+        "total_scanned":  len(symbols),
+        "buy_count":      len(buy_signals),
+        "hold_count":     len(hold_signals),
+        "error_count":    len(errors),
+        "buy_signals":    buy_signals,
+        "top_pick":       buy_signals[0] if buy_signals else None,
+    }
 
 @app.get("/top-opportunity")
 def top_opportunity():
@@ -1488,6 +1577,7 @@ def top_opportunity():
     results = []
     for s in symbols:
         try:
+            import signal as sig
             res = predict(s)
             if "confidence" in res and isinstance(res["confidence"], (int, float)):
                 results.append({"symbol": res["symbol"], "confidence": res["confidence"],
