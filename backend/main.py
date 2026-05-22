@@ -338,6 +338,66 @@ def prepare_features(df):
         (df["vol_ratio"] > 1.3)                 # volume above average on breakout
     )
 
+    # ── Nicolas Darvas — Box Theory ───────────────────────────────────
+    # Stock trades in a box (range). Breakout above box = BUY.
+    # Box top = highest high of last 20 days
+    # Box bottom = lowest low of last 20 days
+    # Box is valid when price has been ranging (low volatility)
+    df["box_top"]      = df["High"].rolling(20).max()
+    df["box_bottom"]   = df["Low"].rolling(20).min()
+    df["box_size"]     = (df["box_top"] - df["box_bottom"]) / df["box_bottom"] * 100
+    df["box_tight"]    = df["box_size"] < 15          # box less than 15% wide = consolidating
+    df["darvas_breakout_up"]   = (
+        (df["Close"] > df["box_top"].shift(1)) &       # breaks above previous box top
+        df["box_tight"].shift(1) &                     # was in tight box
+        (df["vol_ratio"] > 1.3)                        # volume confirms
+    )
+    df["darvas_breakout_down"] = (
+        (df["Close"] < df["box_bottom"].shift(1)) &    # breaks below box bottom
+        df["box_tight"].shift(1) &
+        (df["vol_ratio"] > 1.3)
+    )
+    df["inside_box"] = (
+        (df["Close"] < df["box_top"]) &
+        (df["Close"] > df["box_bottom"]) &
+        df["box_tight"]
+    )
+
+    # ── Jesse Livermore — Pivot Point System ──────────────────────────
+    # Natural pivot points = where smart money enters/exits
+    # Pivot high = high that is higher than 2 bars before and after
+    # Pivot low  = low that is lower than 2 bars before and after
+    # Price above pivot high = uptrend confirmed
+    # Price at pivot low support = buy zone
+    df["pivot_high"] = df["High"].where(
+        (df["High"] > df["High"].shift(1)) &
+        (df["High"] > df["High"].shift(2)) &
+        (df["High"] > df["High"].shift(-1)) &
+        (df["High"] > df["High"].shift(-2)),
+        np.nan
+    )
+    df["pivot_low"] = df["Low"].where(
+        (df["Low"] < df["Low"].shift(1)) &
+        (df["Low"] < df["Low"].shift(2)) &
+        (df["Low"] < df["Low"].shift(-1)) &
+        (df["Low"] < df["Low"].shift(-2)),
+        np.nan
+    )
+    df["pivot_high_filled"] = df["pivot_high"].fillna(method="ffill")
+    df["pivot_low_filled"]  = df["pivot_low"].fillna(method="ffill")
+
+    # Livermore: price above last pivot high = line of least resistance = BUY
+    df["livermore_breakout"] = df["Close"] > df["pivot_high_filled"].shift(1)
+    # Livermore: price near pivot low = natural support = buy zone
+    df["livermore_support"]  = (
+        (df["Close"] - df["pivot_low_filled"]) / df["pivot_low_filled"] * 100 < 3
+    )
+    # Livermore: never buy when price is between pivot high and pivot low (no direction)
+    df["livermore_no_trade"] = (
+        (df["Close"] < df["pivot_high_filled"]) &
+        (df["Close"] > df["pivot_low_filled"] * 1.02)
+    )
+
     df.dropna(subset=["RSI","MA20","MA50","ATR","ADX","BB_pos","MFI","stoch_k","zscore"], inplace=True)
     return df
 
@@ -571,6 +631,19 @@ def predict(symbol: str = Query("AAPL")):
     weinstein_stage4   = bool(latest.get("weinstein_stage4", False))
     weinstein_breakout = bool(latest.get("weinstein_breakout", False))
     cup_and_handle = bool(latest.get("cup_and_handle", False))
+    # ── Darvas Box ────────────────────────────────────────────────────
+    darvas_breakout_up   = bool(latest.get("darvas_breakout_up", False))
+    darvas_breakout_down = bool(latest.get("darvas_breakout_down", False))
+    inside_box           = bool(latest.get("inside_box", False))
+    box_top              = float(latest.get("box_top", price))
+    box_bottom           = float(latest.get("box_bottom", price))
+
+    # ── Livermore Pivot ───────────────────────────────────────────────
+    livermore_breakout = bool(latest.get("livermore_breakout", False))
+    livermore_support  = bool(latest.get("livermore_support", False))
+    livermore_no_trade = bool(latest.get("livermore_no_trade", False))
+    pivot_high         = float(latest.get("pivot_high_filled", price))
+    pivot_low          = float(latest.get("pivot_low_filled", price * 0.95))
     vix_high_fear    = vix > 25
     vix_neutral      = 15 <= vix <= 25
     vix_complacency  = vix < 15
@@ -1175,6 +1248,22 @@ def predict(symbol: str = Query("AAPL")):
         signals.append("Volatility Extreme — Capitulation Setup"); score += 2
     elif vol_spike:
         signals.append("Volatility Spike — Potential Reversal Zone"); score += 1
+    
+    # ── Darvas Box signals ────────────────────────────────────────────
+    if darvas_breakout_up:
+        signals.append("📦 Darvas Box Breakout UP — Smart Money Entry"); score += 4
+    if darvas_breakout_down:
+        signals.append("📦 Darvas Box Breakdown — Smart Money Exit"); score -= 3
+    if inside_box:
+        signals.append(f"Inside Darvas Box [{box_bottom:.0f}-{box_top:.0f}] — Coiling"); score += 1
+
+    # ── Livermore Pivot signals ───────────────────────────────────────
+    if livermore_breakout:
+        signals.append("⚡ Livermore Pivot Breakout — Line of Least Resistance"); score += 3
+    if livermore_support:
+        signals.append(f"Livermore Natural Support at {pivot_low:.0f} — Buy Zone"); score += 2
+    if livermore_no_trade:
+        signals.append("Livermore: Price Between Pivots — No Clear Direction"); score -= 1
 
     # Exit signals
     if three_up_closes:      signals.append("⚠️ 3 Consecutive Up Closes — Exit Signal [Davey #6]")
@@ -1259,6 +1348,10 @@ def predict(symbol: str = Query("AAPL")):
                 if triple_screen_buy and weinstein_stage2: buy = True
                 # J: Cup and Handle breakout — O'Neil classic pattern
                 if cup_and_handle and trend_score >= 6: buy = True
+                # K: Darvas Box breakout — volume confirmed range breakout
+                if darvas_breakout_up and trend_score >= 6: buy = True
+                # L: Livermore pivot breakout — line of least resistance
+                if livermore_breakout and weinstein_stage2 and score_ml >= 0.5: buy = True
                 if buy: prediction = "BUY"
 
         # ── TREND_DOWN ────────────────────────────────────────────────
@@ -1478,6 +1571,14 @@ def predict(symbol: str = Query("AAPL")):
             "vcp_setup": vcp_setup,
             "ma150": round(ma150, 2),
             "ma200": round(ma200, 2),
+            "darvas_breakout_up":   darvas_breakout_up,
+            "darvas_inside_box":    inside_box,
+            "darvas_box_top":       round(box_top, 2),
+            "darvas_box_bottom":    round(box_bottom, 2),
+            "livermore_breakout":   livermore_breakout,
+            "livermore_support":    livermore_support,
+            "pivot_high":           round(pivot_high, 2),
+            "pivot_low":            round(pivot_low, 2),
         },
         "models": {"decision_tree": "BUY" if dt_pred==1 else "SELL",
                    "random_forest": "BUY" if rf_pred==1 else "SELL",
