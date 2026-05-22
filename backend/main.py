@@ -347,6 +347,18 @@ def prepare_features(df):
     df["box_bottom"]   = df["Low"].rolling(20).min()
     df["box_size"]     = (df["box_top"] - df["box_bottom"]) / df["box_bottom"] * 100
     df["box_tight"]    = df["box_size"] < 15          # box less than 15% wide = consolidating
+    # ── 52-Week High Breakout — O'Neil strongest signal ───────────────
+    # New 52-week high on heavy volume = institutional accumulation
+    # Stocks at 52-week highs go higher 70% of the time
+    df["new_52w_high"] = (
+        (df["Close"] >= df["high_52w"] * 0.99) &  # within 1% of 52w high
+        (df["vol_ratio"] > 1.5)                    # volume confirming
+    )
+    df["breakout_52w"] = (
+        (df["Close"] > df["high_52w"].shift(1)) &  # breaks ABOVE previous 52w high
+        (df["vol_ratio"] > 1.5)
+    )
+
     df["darvas_breakout_up"]   = (
         (df["Close"] > df["box_top"].shift(1)) &       # breaks above previous box top
         df["box_tight"].shift(1) &                     # was in tight box
@@ -631,6 +643,9 @@ def predict(symbol: str = Query("AAPL")):
     weinstein_stage4   = bool(latest.get("weinstein_stage4", False))
     weinstein_breakout = bool(latest.get("weinstein_breakout", False))
     cup_and_handle = bool(latest.get("cup_and_handle", False))
+    new_52w_high  = bool(latest.get("new_52w_high", False))
+    breakout_52w  = bool(latest.get("breakout_52w", False))
+
     # ── Darvas Box ────────────────────────────────────────────────────
     darvas_breakout_up   = bool(latest.get("darvas_breakout_up", False))
     darvas_breakout_down = bool(latest.get("darvas_breakout_down", False))
@@ -838,6 +853,26 @@ def predict(symbol: str = Query("AAPL")):
             eps_growth = 0; eps_accelerating = False; eps_decelerating = False
     except:
         eps_growth = 0; eps_accelerating = False; eps_decelerating = False
+
+    # ── Earnings Surprise Momentum ────────────────────────────────────
+    # When stock beats earnings by 20%+ — tends to keep going 4-8 weeks
+    # Post-earnings drift = most proven anomaly in markets
+    try:
+        earn_hist = yf.Ticker(symbol).earnings_history
+        if earn_hist is not None and not earn_hist.empty:
+            latest_earn = earn_hist.iloc[0]
+            est   = float(latest_earn.get("epsEstimate", 0) or 0)
+            actual_eps = float(latest_earn.get("epsActual", 0) or 0)
+            if est != 0:
+                surprise_pct = ((actual_eps - est) / abs(est)) * 100
+                earnings_beat_big  = surprise_pct > 20   # beat by 20%+
+                earnings_miss_big  = surprise_pct < -20  # missed by 20%+
+            else:
+                surprise_pct = 0; earnings_beat_big = False; earnings_miss_big = False
+        else:
+            surprise_pct = 0; earnings_beat_big = False; earnings_miss_big = False
+    except:
+        surprise_pct = 0; earnings_beat_big = False; earnings_miss_big = False
 
     # ── O'Neil CANSLIM — A: Annual Earnings + ROE ─────────────────────
 
@@ -1248,7 +1283,12 @@ def predict(symbol: str = Query("AAPL")):
         signals.append("Volatility Extreme — Capitulation Setup"); score += 2
     elif vol_spike:
         signals.append("Volatility Spike — Potential Reversal Zone"); score += 1
-    
+    # ── Earnings Surprise signals ─────────────────────────────────────
+    if earnings_beat_big:
+        signals.append(f"💥 Earnings Beat +{surprise_pct:.0f}% Surprise — Post-Earnings Drift"); score += 4
+    if earnings_miss_big:
+        signals.append(f"⚠️ Earnings Miss {surprise_pct:.0f}% — Avoid Post-Earnings"); score -= 3
+
     # ── Relative Strength signals ─────────────────────────────────────
     if rs_leader:
         signals.append(f"⭐ RS Leader +{rs_rating}% vs Index — Outperforming [O'Neil]"); score += 3
@@ -1267,6 +1307,12 @@ def predict(symbol: str = Query("AAPL")):
     # L3e: RS Laggard — never buy stocks underperforming their index
     elif rs_laggard and regime == "TREND_UP":
         prediction = "HOLD"
+
+    # ── 52-Week High Breakout ─────────────────────────────────────────
+    if breakout_52w:
+        signals.append("🚀 NEW 52-Week High Breakout on Volume — Strongest O'Neil Signal"); score += 5
+    elif new_52w_high:
+        signals.append("Near 52-Week High with Volume — Breakout Imminent"); score += 3
 
     # ── Darvas Box signals ────────────────────────────────────────────
     if darvas_breakout_up:
@@ -1375,6 +1421,8 @@ def predict(symbol: str = Query("AAPL")):
                 if darvas_breakout_up and trend_score >= 6: buy = True
                 # L: Livermore pivot breakout — line of least resistance
                 if livermore_breakout and weinstein_stage2 and score_ml >= 0.5: buy = True
+                # M: 52-week high breakout — statistically strongest signal
+                if breakout_52w and score_ml >= 0.5: buy = True
                 if buy: prediction = "BUY"
 
         # ── TREND_DOWN ────────────────────────────────────────────────
@@ -1672,6 +1720,9 @@ def predict(symbol: str = Query("AAPL")):
             "rs_vs_index":  rs_rating,
             "rs_leader":    rs_leader,
             "rs_laggard":   rs_laggard,
+            "breakout_52w":      breakout_52w,
+            "earnings_beat_big": earnings_beat_big,
+            "surprise_pct":      round(surprise_pct, 1),
             "darvas_breakout_up":   darvas_breakout_up,
             "darvas_inside_box":    inside_box,
             "darvas_box_top":       round(box_top, 2),
