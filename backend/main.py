@@ -1310,6 +1310,14 @@ def predict(symbol: str = Query("AAPL")):
     if earnings_miss_big:
         signals.append(f"⚠️ Earnings Miss {surprise_pct:.0f}% — Avoid Post-Earnings"); score -= 3
 
+    # ── Zweig Breadth signals ─────────────────────────────────────────
+    if breadth_bull:
+        signals.append(f"✅ Market Breadth {breadth_pct:.0f}% above MA50 — Bull Market [Zweig]"); score += 2
+    elif breadth_bear:
+        signals.append(f"⛔ Market Breadth {breadth_pct:.0f}% above MA50 — Bear Market [Zweig]"); score -= 3
+    elif breadth_mixed:
+        signals.append(f"Market Breadth {breadth_pct:.0f}% — Mixed Market [Zweig]"); score -= 1
+
     # ── Relative Strength signals ─────────────────────────────────────
     if rs_leader:
         signals.append(f"⭐ RS Leader +{rs_rating}% vs Index — Outperforming [O'Neil]"); score += 3
@@ -1327,6 +1335,9 @@ def predict(symbol: str = Query("AAPL")):
         signals.append("Sector in Downtrend — Headwind"); score -= 1
     # L3e: RS Laggard — never buy stocks underperforming their index
     elif rs_laggard and regime == "TREND_UP":
+        prediction = "HOLD"
+        # L3f: Zweig bear market breadth — no new longs when market is sick
+    elif breadth_bear:
         prediction = "HOLD"
 
     # ── 52-Week High Breakout ─────────────────────────────────────────
@@ -1481,6 +1492,43 @@ def predict(symbol: str = Query("AAPL")):
         if oneil_profit_target and not oneil_hold_exception:              prediction = "HOLD"
         if prediction == "BUY"  and bearish_divergence:                   prediction = "HOLD"
         if prediction == "SELL" and bullish_divergence:                   prediction = "HOLD"
+
+    # ── Zweig Market Breadth ──────────────────────────────────────────
+    # What % of stocks are above their 50-day MA?
+    # Above 70% = healthy bull market = full position sizing
+    # 50-70%    = mixed market = reduce size
+    # Below 30% = bear market = no new longs
+    # Zweig: "Don't fight the Fed, don't fight the tape"
+    try:
+        breadth_symbols = [
+            "AAPL","MSFT","GOOGL","NVDA","META","AMZN","TSLA","AMD","JPM","V",
+            "UNH","JNJ","WMT","XOM","BAC","GS","HD","MCD","KO","PG",
+        ] if ".NS" not in symbol else [
+            "RELIANCE.NS","TCS.NS","HDFCBANK.NS","INFY.NS","ICICIBANK.NS",
+            "SBIN.NS","WIPRO.NS","HCLTECH.NS","AXISBANK.NS","LT.NS",
+            "MARUTI.NS","BAJFINANCE.NS","TITAN.NS","ASIANPAINT.NS","ONGC.NS",
+            "NTPC.NS","SUNPHARMA.NS","DRREDDY.NS","CIPLA.NS","TATASTEEL.NS",
+        ]
+        above_ma50 = 0
+        for bs in breadth_symbols:
+            try:
+                bdf = yf.download(bs, period="3mo", progress=False)
+                if not bdf.empty:
+                    if isinstance(bdf.columns, pd.MultiIndex):
+                        bdf.columns = bdf.columns.get_level_values(0)
+                    bma50 = float(bdf["Close"].rolling(50).mean().iloc[-1])
+                    bprice = float(bdf["Close"].iloc[-1])
+                    if bprice > bma50:
+                        above_ma50 += 1
+            except:
+                continue
+        breadth_pct      = (above_ma50 / len(breadth_symbols)) * 100
+        breadth_bull     = breadth_pct > 70   # healthy market
+        breadth_mixed    = 30 <= breadth_pct <= 70
+        breadth_bear     = breadth_pct < 30   # avoid new longs
+    except:
+        breadth_pct = 50; breadth_bull = True
+        breadth_mixed = False; breadth_bear = False
 
     # ── Relative Strength vs Index (O'Neil #1 filter) ─────────────────
     # Is this stock outperforming its index over last 3 months?
@@ -1743,6 +1791,9 @@ def predict(symbol: str = Query("AAPL")):
             "rs_vs_index":  rs_rating,
             "rs_leader":    rs_leader,
             "rs_laggard":   rs_laggard,
+            "breadth_pct":   round(breadth_pct, 1),
+            "breadth_bull":  breadth_bull,
+            "breadth_bear":  breadth_bear,
             "breakout_52w":      breakout_52w,
             "earnings_beat_big": earnings_beat_big,
             "surprise_pct":      round(surprise_pct, 1),
