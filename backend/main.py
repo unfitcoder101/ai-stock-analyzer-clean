@@ -40,6 +40,47 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, 
 _fii_cache = {}
 _fii_cache_time = 0
 
+def get_pcr_data():
+    """
+    Fetch Put Call Ratio from NSE
+    PCR > 1.2 = too many puts = contrarian BUY signal
+    PCR < 0.7 = too many calls = complacency = caution
+    PCR 0.7-1.2 = neutral
+    """
+    global _fii_cache
+    try:
+        headers = {
+            "User-Agent": "Mozilla/5.0",
+            "Accept": "application/json",
+            "Referer": "https://www.nseindia.com",
+        }
+        session = requests.Session()
+        session.get("https://www.nseindia.com", headers=headers, timeout=5)
+        url = "https://www.nseindia.com/api/option-chain-indices?symbol=NIFTY"
+        res = session.get(url, headers=headers, timeout=5)
+        data = res.json()
+        ce_oi = 0; pe_oi = 0
+        for record in data.get("records", {}).get("data", []):
+            if "CE" in record:
+                ce_oi += record["CE"].get("openInterest", 0)
+            if "PE" in record:
+                pe_oi += record["PE"].get("openInterest", 0)
+        pcr = round(pe_oi / ce_oi, 2) if ce_oi > 0 else 1.0
+        return {
+            "pcr":          pcr,
+            "pcr_bullish":  pcr > 1.2,   # too many puts = contrarian buy
+            "pcr_bearish":  pcr < 0.7,   # too many calls = complacency
+            "pcr_neutral":  0.7 <= pcr <= 1.2,
+            "total_ce_oi":  ce_oi,
+            "total_pe_oi":  pe_oi,
+        }
+    except:
+        return {
+            "pcr": 1.0, "pcr_bullish": False,
+            "pcr_bearish": False, "pcr_neutral": True,
+            "total_ce_oi": 0, "total_pe_oi": 0,
+        }
+
 def get_fii_dii_data():
     """
     Fetch FII/DII flow data from NSE
@@ -1417,6 +1458,15 @@ def predict(symbol: str = Query("AAPL")):
     if earnings_miss_big:
         signals.append(f"⚠️ Earnings Miss {surprise_pct:.0f}% — Avoid Post-Earnings"); score -= 3
 
+    # ── PCR signals ───────────────────────────────────────────────────
+    if ".NS" in symbol:
+        if pcr_bullish:
+            signals.append(f"🔥 PCR {pcr} — Extreme Fear in Options — Contrarian BUY [Zweig]"); score += 3
+        elif pcr_bearish:
+            signals.append(f"⚠️ PCR {pcr} — Extreme Greed in Options — Caution"); score -= 2
+        else:
+            signals.append(f"PCR {pcr} — Neutral Options Sentiment")
+
     # ── FII/DII signals ───────────────────────────────────────────────
     if ".NS" in symbol:
         if fii_strong_buy and dii_supporting:
@@ -1636,6 +1686,18 @@ def predict(symbol: str = Query("AAPL")):
         if oneil_profit_target and not oneil_hold_exception:              prediction = "HOLD"
         if prediction == "BUY"  and bearish_divergence:                   prediction = "HOLD"
         if prediction == "SELL" and bullish_divergence:                   prediction = "HOLD"
+
+    # ── PCR — Put Call Ratio (India only) ────────────────────────────
+    if ".NS" in symbol:
+        try:
+            pcr_data    = get_pcr_data()
+            pcr         = pcr_data["pcr"]
+            pcr_bullish = pcr_data["pcr_bullish"]
+            pcr_bearish = pcr_data["pcr_bearish"]
+        except:
+            pcr = 1.0; pcr_bullish = False; pcr_bearish = False
+    else:
+        pcr = 1.0; pcr_bullish = False; pcr_bearish = False
 
     # ── FII/DII Flow (India only) ─────────────────────────────────────
     # FIIs buying = foreign smart money coming in = bullish
@@ -1977,6 +2039,9 @@ def predict(symbol: str = Query("AAPL")):
             "rs_vs_index":  rs_rating,
             "rs_leader":    rs_leader,
             "rs_laggard":   rs_laggard,
+            "pcr":          pcr,
+            "pcr_bullish":  pcr_bullish,
+            "pcr_bearish":  pcr_bearish,
             "fii_net_5d":      round(fii_net_5d, 0),
             "fii_buying":      fii_buying,
             "fii_selling":     fii_selling,
