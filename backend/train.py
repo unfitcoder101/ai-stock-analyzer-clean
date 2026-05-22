@@ -182,6 +182,36 @@ def prepare_features(df):
     h14        = df["High"].rolling(14).max()
     df["stoch_k"] = 100 * (df["Close"] - l14) / (h14 - l14).replace(0, np.nan)
 
+    highest_14w = df["High"].rolling(14).max()
+    lowest_14w  = df["Low"].rolling(14).min()
+    df["williams_r"] = -100 * (highest_14w - df["Close"]) / (highest_14w - lowest_14w).replace(0, np.nan)
+    df["box_top"]    = df["High"].rolling(20).max()
+    df["box_bottom"] = df["Low"].rolling(20).min()
+    df["box_size"]   = (df["box_top"] - df["box_bottom"]) / df["box_bottom"] * 100
+    df["box_tight"]  = df["box_size"] < 15
+    df["darvas_breakout_up"] = (
+        (df["Close"] > df["box_top"].shift(1)) &
+        df["box_tight"].shift(1) &
+        (df["vol_ratio"] > 1.3)
+    )
+    lookback2 = min(252, len(df))
+    df["high_52w2"]    = df["High"].rolling(lookback2).max()
+    df["new_52w_high"] = (df["Close"] >= df["high_52w2"] * 0.99) & (df["vol_ratio"] > 1.5)
+    df["breakout_52w"] = (df["Close"] > df["high_52w2"].shift(1)) & (df["vol_ratio"] > 1.5)
+    df["gap_and_hold"] = (
+        (df["Open"] > df["High"].shift(1) * 1.01) &
+        (df["Close"] > df["Open"]) &
+        (df["vol_ratio"] > 1.5)
+    )
+    df["pivot_high"] = df["High"].where(
+        (df["High"] > df["High"].shift(1)) &
+        (df["High"] > df["High"].shift(2)) &
+        (df["High"] > df["High"].shift(-1)) &
+        (df["High"] > df["High"].shift(-2)), np.nan
+    )
+    df["pivot_high_filled"]  = df["pivot_high"].ffill()
+    df["livermore_breakout"] = df["Close"] > df["pivot_high_filled"].shift(1)
+
     df.dropna(inplace=True)
     return df
 
@@ -191,7 +221,9 @@ FEATURE_COLS = [
     "RSI", "MA20", "MA50", "MA150", "MA200",
     "momentum", "momentum_short", "volatility",
     "ATR", "ADX", "BB_pos", "vol_ratio", "zscore",
-    "trend_score", "MFI", "stoch_k"
+    "trend_score", "MFI", "stoch_k",
+    "williams_r", "darvas_breakout_up", "livermore_breakout",
+    "gap_and_hold", "new_52w_high", "breakout_52w"
 ]
 
 
@@ -289,12 +321,18 @@ def main():
         eval_metric="logloss", random_state=42,
         verbosity=0, n_jobs=-1
     )
+    gb_model = GradientBoostingClassifier(
+        n_estimators=200, max_depth=4,
+        learning_rate=0.05, subsample=0.8,
+        random_state=42
+    )
 
     models = {
         "Decision Tree": dt_model,
         "Random Forest": rf_model,
         "Logistic":      lr_model,
         "XGBoost":       xgb_model,
+        "Gradient Boosting":   gb_model,
     }
 
     results = {}
@@ -318,6 +356,7 @@ def main():
     joblib.dump(xgb_model, "xgb.pkl");   print("  xgb.pkl saved")
     joblib.dump(scaler,    "scaler.pkl"); print("  scaler.pkl saved")
     joblib.dump(explainer, "explainer.pkl"); print("  explainer.pkl saved")
+    joblib.dump(gb_model, "gb.pkl"); print("  gb.pkl saved")
 
     # Save feature columns so main.py knows the order
     joblib.dump(FEATURE_COLS, "feature_cols.pkl")

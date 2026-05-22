@@ -20,10 +20,10 @@ import shap
 
 print("STOCKSIGNAL v3 — DAVEY + O'NEIL + ALDRIDGE EDITION")
 
-dt_model = None; rf_model = None; lr_model = None; xgb_model = None
+dt_model = None; rf_model = None; lr_model = None; xgb_model = None; gb_model = None
 scaler = None; explainer = None
 
-model_weights = {"dt": 0.25, "rf": 0.25, "lr": 0.25, "xgb": 0.25}
+model_weights = {"dt": 0.20, "rf": 0.20, "lr": 0.20, "xgb": 0.20, "gb": 0.20}
 model_performance = {"dt": [], "rf": [], "lr": [], "xgb": []}
 last_trade_time = None
 paper_trades = []; paper_balance = 10000; open_positions = []
@@ -516,6 +516,10 @@ def load_models():
         scaler    = joblib.load(os.path.join(base, "scaler.pkl"))
         explainer = joblib.load(os.path.join(base, "explainer.pkl"))
         print("✅ Pre-trained models loaded in seconds")
+        try:
+            gb_model = joblib.load(os.path.join(base, "gb.pkl"))
+        except:
+            gb_model = None
         print(f"✅ Ready to serve signals")
     except Exception as e:
         print(f"No saved models found, training now: {e}")
@@ -1185,16 +1189,25 @@ def predict(symbol: str = Query("AAPL")):
     lr_prob  = lr_model.predict_proba(features)[0][1]
     xgb_prob = xgb_model.predict_proba(features)[0][1]
 
+    if gb_model is not None:
+        gb_pred = gb_model.predict(features)[0]
+        gb_prob = gb_model.predict_proba(features)[0][1]
+    else:
+        gb_pred = xgb_pred; gb_prob = xgb_prob
+
     score_ml = (dt_pred*model_weights["dt"] + rf_pred*model_weights["rf"] +
-                lr_pred*model_weights["lr"] + xgb_pred*model_weights["xgb"])
+                lr_pred*model_weights["lr"] + xgb_pred*model_weights["xgb"] +
+                gb_pred*model_weights["gb"])
     ml_confidence = round((dt_prob*model_weights["dt"] + rf_prob*model_weights["rf"] +
-                           lr_prob*model_weights["lr"] + xgb_prob*model_weights["xgb"]) * 100, 2)
+                           lr_prob*model_weights["lr"] + xgb_prob*model_weights["xgb"] +
+                           gb_prob*model_weights["gb"]) * 100, 2)
 
     shap_values = explainer.shap_values(features)[0]
     shap_sorted = dict(sorted({feat_cols[i]: float(shap_values[i]) for i in range(len(feat_cols))}.items(),
                                key=lambda x: abs(x[1]), reverse=True))
-    votes     = dt_pred + rf_pred + lr_pred + xgb_pred
-    agreement = f"{votes}/4 models bullish"
+    votes     = dt_pred + rf_pred + lr_pred + xgb_pred + (gb_pred if gb_model else 0)
+    total_models = 5 if gb_model else 4
+    agreement = f"{votes}/{total_models} models bullish"
 
     # ── Signals ────────────────────────────────────────────────────────
     signals, score = [], 0
@@ -1470,6 +1483,11 @@ def predict(symbol: str = Query("AAPL")):
     if livermore_no_trade:
         signals.append("Livermore: Price Between Pivots — No Clear Direction"); score -= 1
 
+    if a_plus_setup:
+        signals.append(f"⭐⭐⭐ A+ SETUP — {a_plus_score}/10 conditions — SIZE UP"); score += 5
+    elif a_plus_score >= 3:
+        signals.append(f"⭐ Good Setup — {a_plus_score}/10 conditions"); score += 2
+
     # Exit signals
     if three_up_closes:      signals.append("⚠️ 3 Consecutive Up Closes — Exit Signal [Davey #6]")
     if three_down_closes:    signals.append("⚠️ 3 Consecutive Down Closes — Exit Signal [Davey #6]")
@@ -1479,7 +1497,23 @@ def predict(symbol: str = Query("AAPL")):
         signals.append(f"💰 +{profit_pct:.1f}% Profit — O'Neil Take Profits Zone"); score += 0
     if oneil_hold_exception:
         signals.append(f"🚀 +{profit_pct:.1f}% in {bars_held} days — O'Neil Hold Exception (fast mover)")
-        
+
+    # ── A+ Setup Score — only trade the best setups ───────────────────
+    a_plus_conditions = sum([
+        trend_score >= 7,
+        weinstein_stage2,
+        vcp_setup or darvas_breakout_up or breakout_52w,
+        triple_screen_buy or livermore_breakout,
+        eps_accelerating,
+        fisher_score >= 4,
+        rs_leader,
+        sector_uptrend,
+        gap_and_hold,
+        weekly_bull_tide,
+    ])
+    a_plus_setup    = a_plus_conditions >= 5
+    a_plus_score    = a_plus_conditions
+
     technical_score = round(((score + 12) / 24) * 100, 2)
     confidence = round(0.5 * ml_confidence + 0.3 * technical_score + 0.2 * sentiment_score_norm, 2)
 
@@ -1768,6 +1802,22 @@ def predict(symbol: str = Query("AAPL")):
         if days_since < wait_days:
             prediction = "HOLD"
 
+    # ── Trailing Stop Calculator ──────────────────────────────────────
+    trailing_stop_price = "-"
+    if symbol in position_tracker and direction == "BUY":
+        ep = position_tracker[symbol].get("entry_price", price)
+        profit_pct_now = (price - ep) / ep * 100
+        if profit_pct_now >= 40:
+            trailing_stop_price = round(price - 2.0 * atr, 2)
+        elif profit_pct_now >= 30:
+            trailing_stop_price = round(ep * 1.20, 2)
+        elif profit_pct_now >= 20:
+            trailing_stop_price = round(ep * 1.08, 2)
+        elif profit_pct_now >= 10:
+            trailing_stop_price = round(ep, 2)
+        else:
+            trailing_stop_price = round(ep - 1.5 * atr, 2)
+
     # ── Update tracker ────────────────────────────────────────────────
     if prediction in ("BUY","SELL"):
         last_trade_time = datetime.now()
@@ -1788,11 +1838,13 @@ def predict(symbol: str = Query("AAPL")):
     # Tharp position sizing — dynamic based on market type
     # Volatile markets = smaller size, quiet markets = normal size
     if vol_extreme:
-        risk_per_trade = 0.01   # 1% in extreme volatility
+        risk_per_trade = 0.01
     elif vol_spike:
-        risk_per_trade = 0.015  # 1.5% in high volatility
+        risk_per_trade = 0.015
+    elif a_plus_setup:
+        risk_per_trade = 0.03   # 3% on A+ setups — Tharp: size up on quality
     else:
-        risk_per_trade = 0.02   # 2% normal conditions
+        risk_per_trade = 0.02
 
     if prediction == "BUY":
         entry = price; stop_loss = round(price - 1.5*atr, 2); target = round(price + 2.0*atr, 2)
@@ -1948,13 +2000,17 @@ def predict(symbol: str = Query("AAPL")):
             "pivot_high":           round(pivot_high, 2),
             "pivot_low":            round(pivot_low, 2),
         },
-        "models": {"decision_tree": "BUY" if dt_pred==1 else "SELL",
-                   "random_forest": "BUY" if rf_pred==1 else "SELL",
-                   "logistic":      "BUY" if lr_pred==1 else "SELL",
-                   "xgboost":       "BUY" if xgb_pred==1 else "SELL"},
+        "models": {"decision_tree":     "BUY" if dt_pred==1 else "SELL",
+                   "random_forest":     "BUY" if rf_pred==1 else "SELL",
+                   "logistic":          "BUY" if lr_pred==1 else "SELL",
+                   "xgboost":           "BUY" if xgb_pred==1 else "SELL",
+                   "gradient_boosting": "BUY" if gb_pred==1 else "SELL"},
         "votes": int(votes), "regime": regime, "score": int(score),
+        "a_plus_setup": a_plus_setup, "a_plus_score": a_plus_score,
         "explainability": shap_sorted,
         "market_structure": {"support": round(support,2), "resistance": round(resistance,2), "atr": round(atr,2)},
+        "trailing_stop_price": trailing_stop_price,
+        "profit_pct_current":  round(profit_pct, 2),
     }
 
 @app.get("/scan")
