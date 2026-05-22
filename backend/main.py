@@ -1249,6 +1249,14 @@ def predict(symbol: str = Query("AAPL")):
     elif vol_spike:
         signals.append("Volatility Spike — Potential Reversal Zone"); score += 1
     
+    # ── Sector Rotation signals ───────────────────────────────────────
+    if sector_strong and sector_uptrend:
+        signals.append(f"🚀 Sector Uptrend +{sec_momentum:.1f}% — Tide Rising"); score += 2
+    elif sector_weak and sector_downtrend:
+        signals.append(f"⚠️ Sector Downtrend {sec_momentum:.1f}% — Tide Falling"); score -= 2
+    elif sector_downtrend:
+        signals.append("Sector in Downtrend — Headwind"); score -= 1
+
     # ── Darvas Box signals ────────────────────────────────────────────
     if darvas_breakout_up:
         signals.append("📦 Darvas Box Breakout UP — Smart Money Entry"); score += 4
@@ -1302,6 +1310,10 @@ def predict(symbol: str = Query("AAPL")):
 
     # L3c: Elder weekly bear tide — no new buys against weekly trend
     elif weekly_bear_tide and regime == "TREND_UP":
+        prediction = "HOLD"
+
+    # L3d: Sector downtrend — don't fight sector headwind
+    elif sector_downtrend and regime == "TREND_UP" and not vix_extreme_fear:
         prediction = "HOLD"
 
     # L4: Lynch Debt Danger — never buy companies with massive debt
@@ -1388,8 +1400,57 @@ def predict(symbol: str = Query("AAPL")):
         if prediction == "BUY"  and bearish_divergence:                   prediction = "HOLD"
         if prediction == "SELL" and bullish_divergence:                   prediction = "HOLD"
 
-    
+    # ── Sector Rotation Filter ────────────────────────────────────────
+    # 3 out of 4 stocks follow their sector
+    # Only buy stocks in sectors that are outperforming
+    SECTOR_ETFS = {
+        # US Sectors
+        "AAPL":"XLK","MSFT":"XLK","GOOGL":"XLK","NVDA":"XLK","AMD":"XLK",
+        "META":"XLK","INTC":"XLK","QCOM":"XLK","ADBE":"XLK","CRM":"XLK",
+        "JPM":"XLF","GS":"XLF","MS":"XLF","BAC":"XLF","V":"XLF","MA":"XLF",
+        "LLY":"XLV","UNH":"XLV","JNJ":"XLV","ABBV":"XLV","MRK":"XLV",
+        "XOM":"XLE","CVX":"XLE","COP":"XLE",
+        "WMT":"XLP","KO":"XLP","PEP":"XLP","PG":"XLP","MCD":"XLP",
+        "BA":"XLI","CAT":"XLI","GE":"XLI","HON":"XLI","LMT":"XLI",
+        "AMZN":"XLY","TSLA":"XLY","NKE":"XLY","HD":"XLY","MCD":"XLY",
+        # India Sectors — use sector indices
+        "RELIANCE.NS":"^CNXENERGY","ONGC.NS":"^CNXENERGY","NTPC.NS":"^CNXENERGY",
+        "HDFCBANK.NS":"^NSEBANK","ICICIBANK.NS":"^NSEBANK","SBIN.NS":"^NSEBANK",
+        "AXISBANK.NS":"^NSEBANK","KOTAKBANK.NS":"^NSEBANK","BAJFINANCE.NS":"^NSEBANK",
+        "TCS.NS":"^CNXIT","INFY.NS":"^CNXIT","WIPRO.NS":"^CNXIT",
+        "HCLTECH.NS":"^CNXIT","TECHM.NS":"^CNXIT","PERSISTENT.NS":"^CNXIT",
+        "SUNPHARMA.NS":"^CNXPHARMA","DRREDDY.NS":"^CNXPHARMA","CIPLA.NS":"^CNXPHARMA",
+        "LUPIN.NS":"^CNXPHARMA","MANKIND.NS":"^CNXPHARMA",
+        "TATASTEEL.NS":"^CNXMETAL","JSWSTEEL.NS":"^CNXMETAL","HINDALCO.NS":"^CNXMETAL",
+        "MARUTI.NS":"^CNXAUTO","TATAMOTORS.NS":"^CNXAUTO","HEROMOTOCO.NS":"^CNXAUTO",
+        "EICHERMOT.NS":"^CNXAUTO","BAJAJ-AUTO.NS":"^CNXAUTO",
+    }
 
+    try:
+        sector_etf = SECTOR_ETFS.get(symbol)
+        if sector_etf:
+            sec_df = yf.download(sector_etf, period="3mo", progress=False)
+            if not sec_df.empty:
+                if isinstance(sec_df.columns, pd.MultiIndex):
+                    sec_df.columns = sec_df.columns.get_level_values(0)
+                sec_ma20  = float(sec_df["Close"].rolling(20).mean().iloc[-1])
+                sec_ma50  = float(sec_df["Close"].rolling(50).mean().iloc[-1])
+                sec_price = float(sec_df["Close"].iloc[-1])
+                sector_uptrend   = sec_price > sec_ma20 > sec_ma50
+                sector_downtrend = sec_price < sec_ma20 < sec_ma50
+                sec_momentum     = (sec_price - float(sec_df["Close"].iloc[0])) / float(sec_df["Close"].iloc[0]) * 100
+                sector_strong    = sec_momentum > 5    # sector up 5%+ in 3 months
+                sector_weak      = sec_momentum < -5   # sector down 5%+ in 3 months
+            else:
+                sector_uptrend = True; sector_downtrend = False
+                sector_strong = False; sector_weak = False; sec_momentum = 0
+        else:
+            sector_uptrend = True; sector_downtrend = False
+            sector_strong = False; sector_weak = False; sec_momentum = 0
+    except:
+        sector_uptrend = True; sector_downtrend = False
+        sector_strong = False; sector_weak = False; sec_momentum = 0
+        
     # ── Standard filters ──────────────────────────────────────────────
     if confidence < 52:    prediction = "HOLD"
     if volatility < 0.005: prediction = "HOLD"
@@ -1571,6 +1632,8 @@ def predict(symbol: str = Query("AAPL")):
             "vcp_setup": vcp_setup,
             "ma150": round(ma150, 2),
             "ma200": round(ma200, 2),
+            "sector_uptrend":  sector_uptrend,
+            "sector_momentum": round(sec_momentum, 1),
             "darvas_breakout_up":   darvas_breakout_up,
             "darvas_inside_box":    inside_box,
             "darvas_box_top":       round(box_top, 2),
