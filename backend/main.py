@@ -36,6 +36,62 @@ CACHE_TTL          = 3600  # 1 hour
 app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
+# ── FII/DII Flow Cache ─────────────────────────────────────────────────
+_fii_cache = {}
+_fii_cache_time = 0
+
+def get_fii_dii_data():
+    """
+    Fetch FII/DII flow data from NSE
+    Returns net FII and DII buying/selling for last 10 days
+    """
+    global _fii_cache, _fii_cache_time
+    import time
+    now = time.time()
+    if _fii_cache and (now - _fii_cache_time) < 3600:
+        return _fii_cache
+
+    try:
+        headers = {
+            "User-Agent": "Mozilla/5.0",
+            "Accept": "application/json",
+            "Referer": "https://www.nseindia.com",
+        }
+        session = requests.Session()
+        session.get("https://www.nseindia.com", headers=headers, timeout=5)
+        url = "https://www.nseindia.com/api/fiidiiTradeReact"
+        res = session.get(url, headers=headers, timeout=5)
+        data = res.json()
+
+        fii_net_list = []
+        dii_net_list = []
+        for row in data[:10]:
+            try:
+                fii_net = float(str(row.get("fiiNet", "0")).replace(",", ""))
+                dii_net = float(str(row.get("diiNet", "0")).replace(",", ""))
+                fii_net_list.append(fii_net)
+                dii_net_list.append(dii_net)
+            except:
+                continue
+
+        result = {
+            "fii_net_today":    fii_net_list[0] if fii_net_list else 0,
+            "fii_net_5d":       sum(fii_net_list[:5]) if fii_net_list else 0,
+            "dii_net_today":    dii_net_list[0] if dii_net_list else 0,
+            "dii_net_5d":       sum(dii_net_list[:5]) if dii_net_list else 0,
+            "fii_buying_streak": sum(1 for x in fii_net_list if x > 0),
+            "fii_selling_streak": sum(1 for x in fii_net_list if x < 0),
+        }
+        _fii_cache = result
+        _fii_cache_time = now
+        return result
+    except:
+        return {
+            "fii_net_today": 0, "fii_net_5d": 0,
+            "dii_net_today": 0, "dii_net_5d": 0,
+            "fii_buying_streak": 0, "fii_selling_streak": 0,
+        }
+
 def log_experiment(version, change, results):
     path = "experiments.csv"
     write_header = not os.path.isfile(path)
@@ -358,6 +414,27 @@ def prepare_features(df):
     df["williams_oversold"]   = df["williams_r"] < -80
     df["williams_overbought"] = df["williams_r"] > -20
 
+    # ── Gap Up / Gap Down Detection ───────────────────────────────────
+    # Gap up above resistance on volume = institutional buying
+    # Gaps rarely fill in strong uptrends = momentum continuation
+    # Gap down below support = institutional selling = avoid
+    df["gap_up"]   = df["Open"] > df["High"].shift(1) * 1.01   # opens 1%+ above yesterday high
+    df["gap_down"] = df["Open"] < df["Low"].shift(1)  * 0.99   # opens 1%+ below yesterday low
+    df["gap_up_big"]   = df["Open"] > df["High"].shift(1) * 1.03  # 3%+ gap up = earnings/news
+    df["gap_down_big"] = df["Open"] < df["Low"].shift(1)  * 0.97  # 3%+ gap down
+    # Gap and hold = gap up then closes near high = strong
+    df["gap_and_hold"] = (
+        df["gap_up"] &
+        (df["Close"] > df["Open"]) &      # closes above open
+        (df["vol_ratio"] > 1.5)           # volume confirms
+    )
+    # Gap and fail = gap up then closes near low = trap
+    df["gap_and_fail"] = (
+        df["gap_up"] &
+        (df["Close"] < df["Open"] * 0.99) &  # closes below open
+        (df["vol_ratio"] > 1.5)
+    )
+
     # ── 52-Week High Breakout — O'Neil strongest signal ───────────────
     # New 52-week high on heavy volume = institutional accumulation
     # Stocks at 52-week highs go higher 70% of the time
@@ -656,6 +733,11 @@ def predict(symbol: str = Query("AAPL")):
     cup_and_handle = bool(latest.get("cup_and_handle", False))
     new_52w_high  = bool(latest.get("new_52w_high", False))
     williams_r          = float(latest.get("williams_r", -50))
+    gap_up        = bool(latest.get("gap_up", False))
+    gap_down      = bool(latest.get("gap_down", False))
+    gap_up_big    = bool(latest.get("gap_up_big", False))
+    gap_and_hold  = bool(latest.get("gap_and_hold", False))
+    gap_and_fail  = bool(latest.get("gap_and_fail", False))
     williams_oversold   = bool(latest.get("williams_oversold", False))
     williams_overbought = bool(latest.get("williams_overbought", False))
     breakout_52w  = bool(latest.get("breakout_52w", False))
@@ -1298,6 +1380,18 @@ def predict(symbol: str = Query("AAPL")):
     elif vol_spike:
         signals.append("Volatility Spike — Potential Reversal Zone"); score += 1
     
+    # ── Gap signals ───────────────────────────────────────────────────
+    if gap_and_hold:
+        signals.append("🚀 Gap Up and Hold — Institutional Accumulation"); score += 4
+    elif gap_up_big:
+        signals.append(f"Gap Up 3%+ — News/Earnings Catalyst"); score += 3
+    elif gap_up:
+        signals.append("Gap Up — Monitor for Hold or Fail"); score += 1
+    if gap_and_fail:
+        signals.append("⚠️ Gap Up and Fail — Bull Trap Warning"); score -= 3
+    if gap_down:
+        signals.append("⛔ Gap Down — Institutional Selling"); score -= 2
+
     # ── Williams %R signals ───────────────────────────────────────────
     if williams_oversold:
         signals.append(f"Williams %R {williams_r:.0f} — Oversold BUY Zone [Williams]"); score += 2
@@ -1309,6 +1403,17 @@ def predict(symbol: str = Query("AAPL")):
         signals.append(f"💥 Earnings Beat +{surprise_pct:.0f}% Surprise — Post-Earnings Drift"); score += 4
     if earnings_miss_big:
         signals.append(f"⚠️ Earnings Miss {surprise_pct:.0f}% — Avoid Post-Earnings"); score -= 3
+
+    # ── FII/DII signals ───────────────────────────────────────────────
+    if ".NS" in symbol:
+        if fii_strong_buy and dii_supporting:
+            signals.append(f"🔥 FII+DII Both Buying ₹{fii_net_5d:.0f}Cr — Double Confirmation"); score += 4
+        elif fii_strong_buy:
+            signals.append(f"FII Strong Buy ₹{fii_net_5d:.0f}Cr last 5 days"); score += 3
+        elif fii_buying:
+            signals.append(f"FII Net Buying ₹{fii_net_5d:.0f}Cr — Bullish Flow"); score += 2
+        elif fii_selling:
+            signals.append(f"⚠️ FII Net Selling ₹{fii_net_5d:.0f}Cr — Foreign Outflow"); score -= 3
 
     # ── Zweig Breadth signals ─────────────────────────────────────────
     if breadth_bull:
@@ -1338,6 +1443,9 @@ def predict(symbol: str = Query("AAPL")):
         prediction = "HOLD"
         # L3f: Zweig bear market breadth — no new longs when market is sick
     elif breadth_bear:
+        prediction = "HOLD"
+    # L3g: FII heavy selling — don't buy when foreigners are exiting India
+    elif fii_selling and ".NS" in symbol and not vix_extreme_fear:
         prediction = "HOLD"
 
     # ── 52-Week High Breakout ─────────────────────────────────────────
@@ -1457,6 +1565,8 @@ def predict(symbol: str = Query("AAPL")):
                 if breakout_52w and score_ml >= 0.5: buy = True
                 # N: Williams %R oversold in uptrend = high probability entry
                 if williams_oversold and weekly_bull_tide and score_ml >= 0.5: buy = True
+                # O: Gap and hold = strongest intraday confirmation
+                if gap_and_hold and trend_score >= 6: buy = True
                 if buy: prediction = "BUY"
 
         # ── TREND_DOWN ────────────────────────────────────────────────
@@ -1492,6 +1602,30 @@ def predict(symbol: str = Query("AAPL")):
         if oneil_profit_target and not oneil_hold_exception:              prediction = "HOLD"
         if prediction == "BUY"  and bearish_divergence:                   prediction = "HOLD"
         if prediction == "SELL" and bullish_divergence:                   prediction = "HOLD"
+
+    # ── FII/DII Flow (India only) ─────────────────────────────────────
+    # FIIs buying = foreign smart money coming in = bullish
+    # FIIs selling = foreign money leaving = bearish
+    # When FIIs buy for 5+ consecutive days = strong bull signal
+    if ".NS" in symbol:
+        try:
+            fii_data         = get_fii_dii_data()
+            fii_net_today    = fii_data["fii_net_today"]
+            fii_net_5d       = fii_data["fii_net_5d"]
+            dii_net_5d       = fii_data["dii_net_5d"]
+            fii_buying       = fii_net_5d > 0      # FIIs net buyers last 5 days
+            fii_selling      = fii_net_5d < -500   # FIIs sold 500cr+ last 5 days
+            fii_strong_buy   = fii_net_5d > 2000   # FIIs bought 2000cr+ = very bullish
+            dii_supporting   = dii_net_5d > 0      # DIIs also buying = double confirmation
+            fii_buying_days  = fii_data["fii_buying_streak"]
+        except:
+            fii_net_today = 0; fii_net_5d = 0; dii_net_5d = 0
+            fii_buying = True; fii_selling = False
+            fii_strong_buy = False; dii_supporting = False; fii_buying_days = 0
+    else:
+        fii_net_today = 0; fii_net_5d = 0; dii_net_5d = 0
+        fii_buying = True; fii_selling = False
+        fii_strong_buy = False; dii_supporting = False; fii_buying_days = 0
 
     # ── Zweig Market Breadth ──────────────────────────────────────────
     # What % of stocks are above their 50-day MA?
@@ -1791,6 +1925,14 @@ def predict(symbol: str = Query("AAPL")):
             "rs_vs_index":  rs_rating,
             "rs_leader":    rs_leader,
             "rs_laggard":   rs_laggard,
+            "fii_net_5d":      round(fii_net_5d, 0),
+            "fii_buying":      fii_buying,
+            "fii_selling":     fii_selling,
+            "dii_supporting":  dii_supporting,
+            "gap_up":       gap_up,
+            "gap_down":     gap_down,
+            "gap_and_hold": gap_and_hold,
+            "gap_and_fail": gap_and_fail,
             "breadth_pct":   round(breadth_pct, 1),
             "breadth_bull":  breadth_bull,
             "breadth_bear":  breadth_bear,
