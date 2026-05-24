@@ -52,6 +52,9 @@ body {
     <a href="#" style="display:flex;align-items:center;gap:12px;padding:12px 16px;background:rgba(0,245,255,0.08);border-left:2px solid #00f5ff;color:#00f5ff;font-family:'Rajdhani',sans-serif;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.2em;text-decoration:none;margin-bottom:4px;border-radius:0 4px 4px 0">
       <span class="material-symbols-outlined" style="font-size:18px">dashboard</span>Dashboard
     </a>
+    <button onclick="runMorningScan()" style="width:100%;display:flex;align-items:center;gap:12px;padding:12px 16px;background:rgba(0,255,65,0.05);border:none;border-left:2px solid #00ff41;color:#00ff41;font-family:'Rajdhani',sans-serif;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.2em;cursor:pointer;margin-bottom:4px">
+      <span class="material-symbols-outlined" style="font-size:18px">radar</span>Morning Scan
+    </button>
     <button onclick="loadTopStocks()" style="width:100%;display:flex;align-items:center;gap:12px;padding:12px 16px;background:transparent;border:none;color:rgba(255,255,255,0.3);font-family:'Rajdhani',sans-serif;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.2em;cursor:pointer;margin-bottom:4px" onmouseover="this.style.color='#00f5ff'" onmouseout="this.style.color='rgba(255,255,255,0.3)'">
       <span class="material-symbols-outlined" style="font-size:18px">rocket_launch</span>Top Opportunities
     </button>
@@ -64,6 +67,9 @@ body {
     <button onclick="loadExpectancy()" style="width:100%;display:flex;align-items:center;gap:12px;padding:12px 16px;background:transparent;border:none;color:rgba(255,255,255,0.3);font-family:'Rajdhani',sans-serif;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.2em;cursor:pointer;margin-bottom:20px" onmouseover="this.style.color='#ffcc00'" onmouseout="this.style.color='rgba(255,255,255,0.3)'">
       <span class="material-symbols-outlined" style="font-size:18px">calculate</span>Expectancy (Tharp)
     </button>
+    <button onclick="showPaperTrades()" style="width:100%;display:flex;align-items:center;gap:12px;padding:12px 16px;background:transparent;border:none;color:rgba(255,255,255,0.3);font-family:'Rajdhani',sans-serif;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.2em;cursor:pointer;margin-bottom:4px" onmouseover="this.style.color='#9d4edd'" onmouseout="this.style.color='rgba(255,255,255,0.3)'">
+      <span class="material-symbols-outlined" style="font-size:18px">receipt_long</span>Paper Trades
+    </button>
     <div style="padding:0 4px;margin-bottom:8px">
       <div style="font-size:9px;font-weight:700;color:rgba(255,255,255,0.2);text-transform:uppercase;letter-spacing:0.4em;margin-bottom:12px;padding:0 12px">Watchlist</div>
       <div id="watchlistSidebar"></div>
@@ -72,6 +78,7 @@ body {
     <div id="modelStats" style="padding:0 8px;margin-top:8px;font-size:10px;font-family:'Share Tech Mono',monospace"></div>
     <div id="expectancyResult" style="padding:0 8px;margin-top:8px;font-size:10px;font-family:'Share Tech Mono',monospace"></div>
     <div id="topStocks" style="padding:0 8px;margin-top:8px;font-size:10px;font-family:'Share Tech Mono',monospace"></div>
+    <div id="paperTradesResult" style="padding:0 8px;margin-top:8px;font-size:10px;font-family:'Share Tech Mono',monospace"></div>
   </nav>
 </aside>
 
@@ -203,6 +210,51 @@ body {
             <div id="trendLabel" style="font-size:10px;font-family:'Share Tech Mono',monospace;color:rgba(255,255,255,0.4)">Loading...</div>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- ROW 2B: Market Health Row -->
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:16px">
+      <div class="cyber-panel" style="padding:16px;border-radius:8px">
+        <div class="mini-label">A+ Score</div>
+        <div id="aplusScore" class="mini-val" style="color:#ffcc00">--/10</div>
+        <div id="aplusLabel" style="font-size:9px;color:rgba(255,255,255,0.3);margin-top:4px;font-family:'Share Tech Mono',monospace"></div>
+      </div>
+      <div class="cyber-panel" style="padding:16px;border-radius:8px">
+        <div class="mini-label">Market Regime</div>
+        <div id="mktRegime" class="mini-val">--</div>
+      </div>
+      <div class="cyber-panel" style="padding:16px;border-radius:8px">
+        <div class="mini-label">PCR (India)</div>
+        <div id="pcrDisplay" class="mini-val">--</div>
+      </div>
+      <div class="cyber-panel" style="padding:16px;border-radius:8px">
+        <div class="mini-label">FII Flow 5D</div>
+        <div id="fiiFlow" class="mini-val">--</div>
+      </div>
+    </div>
+
+    <!-- ROW 2C: Breakout Signals Row -->
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:12px">
+      <div class="cyber-panel" style="padding:14px;border-radius:8px;text-align:center">
+        <div class="mini-label">Darvas Box</div>
+        <div id="darvasSignal" class="mini-val" style="font-size:12px">--</div>
+      </div>
+      <div class="cyber-panel" style="padding:14px;border-radius:8px;text-align:center">
+        <div class="mini-label">Livermore</div>
+        <div id="livermoreSig" class="mini-val" style="font-size:12px">--</div>
+      </div>
+      <div class="cyber-panel" style="padding:14px;border-radius:8px;text-align:center">
+        <div class="mini-label">52W Breakout</div>
+        <div id="breakout52w" class="mini-val" style="font-size:12px">--</div>
+      </div>
+      <div class="cyber-panel" style="padding:14px;border-radius:8px;text-align:center">
+        <div class="mini-label">Gap Signal</div>
+        <div id="gapSignal" class="mini-val" style="font-size:12px">--</div>
+      </div>
+      <div class="cyber-panel" style="padding:14px;border-radius:8px;text-align:center">
+        <div class="mini-label">Sector</div>
+        <div id="sectorSig" class="mini-val" style="font-size:12px">--</div>
       </div>
     </div>
 
@@ -350,9 +402,21 @@ async function fetchStock(symbol) {
       const c = s.includes('✅')||s.includes('BUY')||s.includes('Bullish')||s.includes('Oversold')||s.includes('Positive') ? '#00ff41'
               : s.includes('⛔')||s.includes('⚠️')||s.includes('SELL')||s.includes('Bearish')||s.includes('Overbought')||s.includes('Declining') ? '#ff003c'
               : '#ffcc00';
+
+      const tag = clean.includes('Minervini')||clean.includes('VCP')||clean.includes('Trend Template') ? '🔵' :
+                  clean.includes('Weinstein')||clean.includes('Stage') ? '🟣' :
+                  clean.includes('Elder')||clean.includes('Triple Screen')||clean.includes('Tide') ? '🟡' :
+                  clean.includes('Davey')||clean.includes('ADX')||clean.includes('ATR') ? '🟠' :
+                  clean.includes('Lynch')||clean.includes('PEG')||clean.includes('Debt') ? '🟢' :
+                  clean.includes('Fisher')||clean.includes('R&D')||clean.includes('Cash Flow') ? '⚪' :
+                  clean.includes('Darvas')||clean.includes('Box') ? '📦' :
+                  clean.includes('Livermore')||clean.includes('Pivot') ? '⚡' :
+                  clean.includes('Williams') ? '🔴' :
+                  clean.includes('Bulkowski')||clean.includes('Flag')||clean.includes('Bottom') ? '📊' : '';
       return `<li style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid rgba(255,255,255,0.05);border-left:3px solid ${c};border-radius:0 4px 4px 0">
-        <span style="font-size:11px;color:rgba(255,255,255,0.8)">${s}</span>
-      </li>`;
+          <span style="font-size:11px;color:rgba(255,255,255,0.8)">${tag} ${clean}</span>
+        </li>`;
+
     }).join('');
 
     // ── AI Analysis ───────────────────────────────────────────────────
@@ -445,6 +509,85 @@ async function fetchStock(symbol) {
         <div style="font-size:8px;font-family:'Share Tech Mono',monospace;color:rgba(255,255,255,0.25);margin-bottom:6px;letter-spacing:0.1em">${item.label}</div>
         <div style="font-size:12px;font-weight:700;font-family:'Share Tech Mono',monospace;color:${item.color}">${item.val}</div>
       </div>`).join('');
+    // ── A+ Setup ──────────────────────────────────────────────────────
+    const aplus = d.a_plus_score || 0;
+    const aplusEl = document.getElementById('aplusScore');
+    if (aplusEl) {
+      aplusEl.innerText = `${aplus}/10`;
+      aplusEl.style.color = aplus >= 7 ? '#00ff41' : aplus >= 5 ? '#ffcc00' : '#ff003c';
+    }
+    const aplusLbl = document.getElementById('aplusLabel');
+    if (aplusLbl) {
+      aplusLbl.innerText = d.a_plus_setup ? '⭐ A+ SETUP — SIZE UP' : aplus >= 5 ? 'GOOD SETUP' : 'STANDARD';
+      aplusLbl.style.color = d.a_plus_setup ? '#00ff41' : '#rgba(255,255,255,0.3)';
+    }
+
+    // ── Market Regime ─────────────────────────────────────────────────
+    const mktEl = document.getElementById('mktRegime');
+    if (mktEl) {
+      const ms2 = ds.mkt_stage2; const ms4 = ds.mkt_stage4;
+      mktEl.innerText = ms2 ? '✅ STAGE 2' : ms4 ? '⛔ STAGE 4' : '⚠️ MIXED';
+      mktEl.style.color = ms2 ? '#00ff41' : ms4 ? '#ff003c' : '#ffcc00';
+    }
+
+    // ── PCR ───────────────────────────────────────────────────────────
+    const pcrEl = document.getElementById('pcrDisplay');
+    if (pcrEl && ds.pcr) {
+      pcrEl.innerText = ds.pcr.toFixed(2);
+      pcrEl.style.color = ds.pcr_bullish ? '#00ff41' : ds.pcr_bearish ? '#ff003c' : '#00f5ff';
+    }
+
+    // ── FII Flow ──────────────────────────────────────────────────────
+    const fiiEl = document.getElementById('fiiFlow');
+    if (fiiEl) {
+      const fii = ds.fii_net_5d || 0;
+      fiiEl.innerText = fii ? `₹${fii}Cr` : 'N/A';
+      fiiEl.style.color = fii > 0 ? '#00ff41' : fii < 0 ? '#ff003c' : '#00f5ff';
+    }
+
+    // ── Breakout signals ──────────────────────────────────────────────
+    const darvasEl = document.getElementById('darvasSignal');
+    if (darvasEl) {
+      darvasEl.innerText = ds.darvas_breakout_up ? '📦 BREAKOUT' : ds.darvas_inside_box ? '📦 COILING' : '--';
+      darvasEl.style.color = ds.darvas_breakout_up ? '#00ff41' : ds.darvas_inside_box ? '#ffcc00' : 'rgba(255,255,255,0.3)';
+    }
+
+    const livEl = document.getElementById('livermoreSig');
+    if (livEl) {
+      livEl.innerText = ds.livermore_breakout ? '⚡ BREAKOUT' : ds.livermore_support ? '🎯 SUPPORT' : '--';
+      livEl.style.color = ds.livermore_breakout ? '#00ff41' : ds.livermore_support ? '#ffcc00' : 'rgba(255,255,255,0.3)';
+    }
+
+    const b52El = document.getElementById('breakout52w');
+    if (b52El) {
+      b52El.innerText = ds.breakout_52w ? '🚀 NEW HIGH' : '--';
+      b52El.style.color = ds.breakout_52w ? '#00ff41' : 'rgba(255,255,255,0.3)';
+    }
+
+    const gapEl = document.getElementById('gapSignal');
+    if (gapEl) {
+      gapEl.innerText = ds.gap_and_hold ? '🚀 HOLD' : ds.gap_and_fail ? '⚠️ FAIL' : ds.gap_up ? '↑ UP' : ds.gap_down ? '↓ DOWN' : '--';
+      gapEl.style.color = ds.gap_and_hold ? '#00ff41' : ds.gap_and_fail ? '#ff003c' : ds.gap_up ? '#ffcc00' : ds.gap_down ? '#ff003c' : 'rgba(255,255,255,0.3)';
+    }
+
+    const secEl = document.getElementById('sectorSig');
+    if (secEl) {
+      secEl.innerText = ds.sector_uptrend ? `✅ ${ds.sector_momentum}%` : `⚠️ ${ds.sector_momentum}%`;
+      secEl.style.color = ds.sector_uptrend ? '#00ff41' : '#ff003c';
+    }
+
+    // ── RS Rating ─────────────────────────────────────────────────────
+    const rsEl = document.getElementById('weinsteinStage');
+    const rsRating = ds.rs_vs_index || 0;
+    // Add RS to the stage card subtitle
+    const stageCard = document.getElementById('stageCard');
+    if (stageCard) {
+      const rsDiv = stageCard.querySelector('.rs-rating') || document.createElement('div');
+      rsDiv.className = 'rs-rating';
+      rsDiv.style.cssText = 'font-size:9px;font-family:"Share Tech Mono",monospace;color:rgba(255,255,255,0.3);margin-top:8px';
+      rsDiv.innerText = `RS vs Index: ${rsRating > 0 ? '+' : ''}${rsRating}% ${ds.rs_leader ? '⭐ LEADER' : ds.rs_laggard ? '⚠️ LAGGARD' : ''}`;
+      if (!stageCard.querySelector('.rs-rating')) stageCard.appendChild(rsDiv);
+    }
 
     renderWatchlist();
   } catch(e) {
@@ -552,6 +695,68 @@ async function loadModelStats() {
       <div style="color:rgba(255,255,255,0.5)">XGB: <span style="color:white">${d.xgboost_accuracy}%</span></div>
     </div>`;
   } catch(e) { el.innerHTML = `<div style="color:#ff003c;padding:8px">FAILED</div>`; }
+}
+
+async function showPaperTrades() {
+  const el = document.getElementById('paperTradesResult');
+  el.innerHTML = `<div style="color:#9d4edd;padding:8px">LOADING...</div>`;
+  try {
+    const res  = await fetch(`${API}/paper-trades`);
+    const data = await res.json();
+    if (!data.trades || data.trades.length === 0) {
+      el.innerHTML = `<div style="color:rgba(255,255,255,0.3);padding:8px">No trades yet.</div>`;
+      return;
+    }
+    const cur = (s) => s && s.includes('.NS') ? '₹' : '$';
+    el.innerHTML = `
+      <div style="color:#9d4edd;font-weight:700;padding:8px;border-bottom:1px solid rgba(157,78,221,0.2)">
+        PAPER TRADES (${data.total_trades} total)
+      </div>` +
+      data.trades.slice().reverse().map(t => `
+        <div style="padding:8px;border-bottom:1px solid rgba(255,255,255,0.04)">
+          <div style="display:flex;justify-content:space-between">
+            <span style="color:${t.prediction==='BUY'?'#00ff41':'#ff003c'};font-weight:700">${t.prediction} ${t.symbol}</span>
+            <span style="color:#00f5ff">${t.confidence}%</span>
+          </div>
+          <div style="color:rgba(255,255,255,0.3);font-size:9px;margin-top:2px">
+            ${cur(t.symbol)}${t.price} → SL:${cur(t.symbol)}${t.stop_loss} T:${cur(t.symbol)}${t.target}
+          </div>
+          <div style="color:rgba(255,255,255,0.2);font-size:8px">${t.time?.substring(0,16)}</div>
+        </div>`).join('');
+  } catch(e) {
+    el.innerHTML = `<div style="color:#ff003c;padding:8px">FAILED</div>`;
+  }
+}
+
+async function runMorningScan() {
+  const el = document.getElementById('topStocks');
+  el.innerHTML = `<div style="color:#00ff41;padding:8px;font-family:'Share Tech Mono',monospace;font-size:10px">🔍 SCANNING 300+ STOCKS...</div>`;
+  try {
+    const res  = await fetch(`${API}/scan`);
+    const data = await res.json();
+    if (!data.buy_signals || data.buy_signals.length === 0) {
+      el.innerHTML = `<div style="color:#ffcc00;padding:8px;font-size:10px;font-family:'Share Tech Mono',monospace">No BUY signals today.</div>`;
+      return;
+    }
+    el.innerHTML = `
+      <div style="padding:8px;color:#00ff41;font-size:10px;font-family:'Share Tech Mono',monospace;border-bottom:1px solid rgba(0,255,65,0.2);margin-bottom:4px">
+        ⚡ ${data.buy_count} BUY from ${data.total_scanned} stocks
+      </div>` +
+      data.buy_signals.map(s => `
+        <div onclick="fetchStock('${s.symbol}')" style="padding:8px;cursor:pointer;border-bottom:1px solid rgba(255,255,255,0.04)"
+          onmouseover="this.style.background='rgba(0,255,65,0.05)'" onmouseout="this.style.background='transparent'">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span style="font-size:11px;font-family:'Share Tech Mono',monospace;color:white;font-weight:700">${s.symbol}</span>
+            <span style="font-size:11px;font-family:'Share Tech Mono',monospace;color:#00ff41;font-weight:700">${s.confidence}%</span>
+          </div>
+          <div style="font-size:9px;color:rgba(255,255,255,0.3);margin-top:2px;font-family:'Share Tech Mono',monospace">
+            Trend ${s.trend_score} | Stage ${s.weinstein} | ${s.regime}
+            ${s.vcp ? ' | VCP' : ''}${s.triple_screen ? ' | TripleScreen' : ''}
+          </div>
+        </div>`).join('');
+  } catch(e) {
+    el.innerHTML = `<div style="color:#ff003c;padding:8px;font-size:10px">SCAN FAILED</div>`;
+  }
 }
 
 async function loadExpectancy() {
