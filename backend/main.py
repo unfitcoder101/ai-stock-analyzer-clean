@@ -40,6 +40,31 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, 
 _fii_cache = {}
 _fii_cache_time = 0
 
+def get_delivery_pct(symbol):
+    """
+    NSE Delivery % — high delivery on up days = real buying
+    Available only for Indian stocks
+    """
+    try:
+        clean = symbol.replace(".NS", "")
+        headers = {
+            "User-Agent": "Mozilla/5.0",
+            "Referer": "https://www.nseindia.com",
+        }
+        session = requests.Session()
+        session.get("https://www.nseindia.com", headers=headers, timeout=5)
+        url = f"https://www.nseindia.com/api/quote-equity?symbol={clean}&section=trade_info"
+        res = session.get(url, headers=headers, timeout=5)
+        data = res.json()
+        delv_pct = float(data.get("marketDeptOrderBook", {}).get("tradeInfo", {}).get("deliveryToTradedQuantity", 0))
+        return {
+            "delivery_pct":    delv_pct,
+            "delivery_high":   delv_pct > 60,   # 60%+ delivery = real buying
+            "delivery_low":    delv_pct < 20,   # below 20% = speculation only
+        }
+    except:
+        return {"delivery_pct": 0, "delivery_high": False, "delivery_low": False}
+
 def get_pcr_data():
     """
     Fetch Put Call Ratio from NSE
@@ -630,6 +655,22 @@ def _train_from_scratch():
     print("✅ Models trained and saved")
     print("✅ Models trained and saved")
 
+@app.get("/health")
+def health():
+    return {
+        "status": "ok",
+        "models_ready": dt_model is not None,
+        "models_loaded": {
+            "dt":  dt_model  is not None,
+            "rf":  rf_model  is not None,
+            "lr":  lr_model  is not None,
+            "xgb": xgb_model is not None,
+            "gb":  gb_model  is not None,
+        },
+        "version": "v4 — 13 filters + 8 books + 300 stocks",
+        "features": 16,
+        "symbols_in_scan": 150,
+    }
 
 @app.get("/search")
 def search_stock(query: str):
@@ -785,6 +826,17 @@ def predict(symbol: str = Query("AAPL")):
     weinstein_stage4   = bool(latest.get("weinstein_stage4", False))
     weinstein_breakout = bool(latest.get("weinstein_breakout", False))
     cup_and_handle = bool(latest.get("cup_and_handle", False))
+    bull_flag     = False
+    double_bottom = False
+    
+    if len(df) >= 20:
+        flag_pole  = float(df["Close"].pct_change(5).iloc[-6]) > 0.08
+        flag_tight = float(df["Close"].pct_change().rolling(5).std().iloc[-1]) < 0.01
+        bull_flag  = flag_pole and flag_tight and (momentum > 0)
+        low1 = float(df["Low"].iloc[-20:-10].min())
+        low2 = float(df["Low"].iloc[-10:].min())
+        double_bottom = abs(low1 - low2) / low1 < 0.03
+
     new_52w_high  = bool(latest.get("new_52w_high", False))
     williams_r          = float(latest.get("williams_r", -50))
     williams_oversold   = bool(latest.get("williams_oversold", False))
@@ -1445,6 +1497,26 @@ def predict(symbol: str = Query("AAPL")):
     elif vol_spike:
         signals.append("Volatility Spike — Potential Reversal Zone"); score += 1
     
+    # ── Bulkowski Pattern Statistics ──────────────────────────────────
+    # Encyclopedia of Chart Patterns — success rates
+    # Flag pattern: 67% success, avg gain 23%
+    # Cup and Handle: 61% success, avg gain 34%  
+    # Double Bottom: 64% success, avg gain 40%
+    # These statistics weight our existing pattern signals
+
+    # Flag pattern = tight consolidation after strong move up
+    flag_pole    = float(df["Close"].pct_change(5).iloc[-6]) > 0.08  # 8%+ move
+    flag_tight   = float(df["Close"].pct_change().rolling(5).std().iloc[-1]) < 0.01
+    bull_flag    = flag_pole and flag_tight and (momentum > 0)
+
+    # Double bottom = two lows at similar price = reversal
+    if len(df) >= 20:
+        low1 = float(df["Low"].iloc[-20:-10].min())
+        low2 = float(df["Low"].iloc[-10:].min())
+        double_bottom = abs(low1 - low2) / low1 < 0.03 and price > max(float(df["Close"].iloc[-20:-10].max()), float(df["Close"].iloc[-10:].max())) * 0.98
+    else:
+        double_bottom = False
+
     # ── Gap signals ───────────────────────────────────────────────────
     if gap_and_hold:
         signals.append("🚀 Gap Up and Hold — Institutional Accumulation"); score += 4
@@ -1483,6 +1555,11 @@ def predict(symbol: str = Query("AAPL")):
         else:
             signals.append(f"PCR {pcr} — Neutral Options Sentiment")
 
+    if ".NS" in symbol and delivery_high:
+        signals.append(f"📦 Delivery {delivery_pct:.0f}% — Real Buying"); score += 2
+    elif ".NS" in symbol and delivery_low:
+        signals.append(f"⚠️ Delivery {delivery_pct:.0f}% — Speculation"); score -= 1
+
     # ── FII/DII signals ───────────────────────────────────────────────
     if ".NS" in symbol:
         if fii_strong_buy and dii_supporting:
@@ -1515,6 +1592,11 @@ def predict(symbol: str = Query("AAPL")):
     else:
         signals.append(f"RS Neutral {rs_rating}% vs Index")
 
+    if mkt_stage2:
+        signals.append(f"✅ Index Stage 2 +{mkt_return:.1f}% — Green Light"); score += 2
+    elif mkt_stage4:
+        signals.append(f"⛔ Index Stage 4 {mkt_return:.1f}% — Red Light"); score -= 3
+
     # ── Sector Rotation signals ───────────────────────────────────────
     if sector_strong and sector_uptrend:
         signals.append(f"🚀 Sector Uptrend +{sec_momentum:.1f}% — Tide Rising"); score += 2
@@ -1528,15 +1610,34 @@ def predict(symbol: str = Query("AAPL")):
         # L3f: Zweig bear market breadth — no new longs when market is sick
     elif breadth_bear:
         prediction = "HOLD"
+
     # L3g: FII heavy selling — don't buy when foreigners are exiting India
     elif fii_selling and ".NS" in symbol and not vix_extreme_fear:
         prediction = "HOLD"
+    
+    # L3h: Market itself in Stage 4 — no new longs
+    elif mkt_stage4 and not vix_extreme_fear:
+        prediction = "HOLD"
+    
+    # L3i: Never average down — Livermore's most important rule
+    # If stock is below entry price and giving BUY signal = averaging down = NEVER
+    elif (symbol in position_tracker and 
+          direction == "BUY" and 
+          price < position_tracker[symbol].get("entry_price", price) * 0.95):
+        prediction = "HOLD"
+        signals.append("⛔ Livermore: Never Average Down — Price Below Entry")
 
     # ── 52-Week High Breakout ─────────────────────────────────────────
     if breakout_52w:
         signals.append("🚀 NEW 52-Week High Breakout on Volume — Strongest O'Neil Signal"); score += 5
     elif new_52w_high:
         signals.append("Near 52-Week High with Volume — Breakout Imminent"); score += 3
+
+    # ── Bulkowski signals ─────────────────────────────────────────────
+    if bull_flag:
+        signals.append("🚩 Bull Flag — Bulkowski 67% Success Rate"); score += 3
+    if double_bottom:
+        signals.append("🔄 Double Bottom — Bulkowski 64% Success Rate"); score += 3
 
     # ── Darvas Box signals ────────────────────────────────────────────
     if darvas_breakout_up:
@@ -1722,6 +1823,18 @@ def predict(symbol: str = Query("AAPL")):
     else:
         pcr = 1.0; pcr_bullish = False; pcr_bearish = False
 
+    # ── Delivery % (India only) ───────────────────────────────────────
+    if ".NS" in symbol:
+        try:
+            delv_data     = get_delivery_pct(symbol)
+            delivery_pct  = delv_data["delivery_pct"]
+            delivery_high = delv_data["delivery_high"]
+            delivery_low  = delv_data["delivery_low"]
+        except:
+            delivery_pct = 0; delivery_high = False; delivery_low = False
+    else:
+        delivery_pct = 0; delivery_high = False; delivery_low = False
+
     # ── FII/DII Flow (India only) ─────────────────────────────────────
     # FIIs buying = foreign smart money coming in = bullish
     # FIIs selling = foreign money leaving = bearish
@@ -1825,6 +1938,26 @@ def predict(symbol: str = Query("AAPL")):
     except:
         rs_vs_index = 0; rs_leader = False; rs_laggard = False; rs_rating = 0
 
+    # ── Market Regime — Is the Index itself healthy? ──────────────────
+    # Only buy stocks when the overall market is in Stage 2
+    # 3 out of 4 stocks follow the index direction
+    try:
+        mkt_sym = "^NSEI" if ".NS" in symbol else "^GSPC"
+        mkt_df  = yf.download(mkt_sym, period="6mo", progress=False)
+        if not mkt_df.empty:
+            if isinstance(mkt_df.columns, pd.MultiIndex):
+                mkt_df.columns = mkt_df.columns.get_level_values(0)
+            mkt_ma50  = float(mkt_df["Close"].rolling(50).mean().iloc[-1])
+            mkt_ma200 = float(mkt_df["Close"].rolling(200).mean().iloc[-1])
+            mkt_price = float(mkt_df["Close"].iloc[-1])
+            mkt_stage2 = mkt_price > mkt_ma50 > mkt_ma200
+            mkt_stage4 = mkt_price < mkt_ma50 < mkt_ma200
+            mkt_return = (mkt_price - float(mkt_df["Close"].iloc[0])) / float(mkt_df["Close"].iloc[0]) * 100
+        else:
+            mkt_stage2 = True; mkt_stage4 = False; mkt_return = 0
+    except:
+        mkt_stage2 = True; mkt_stage4 = False; mkt_return = 0
+
     # ── Sector Rotation Filter ────────────────────────────────────────
     # 3 out of 4 stocks follow their sector
     # Only buy stocks in sectors that are outperforming
@@ -1876,6 +2009,19 @@ def predict(symbol: str = Query("AAPL")):
         sector_uptrend = True; sector_downtrend = False
         sector_strong = False; sector_weak = False; sec_momentum = 0
 
+    # O'Neil: Never buy stock more than 5% above proper buy point
+    # Extended stocks = high risk of failed breakout
+    if prediction == "BUY" and pct_from_52w > -2:
+        prediction = "HOLD"
+        signals.append("⚠️ O'Neil: Stock Extended — More than 5% above buy point")
+
+    # Minervini: Climax top warning
+    # Stock up 25%+ in 1-3 weeks = climax run = smart money selling into strength
+    climax_run = profit_pct >= 25 and bars_held <= 15
+    if climax_run and prediction == "BUY":
+        prediction = "HOLD"
+        signals.append("⚠️ Minervini: Climax Run — Smart Money Distributing")
+
     # ── Standard filters ──────────────────────────────────────────────
     if confidence < 52:    prediction = "HOLD"
     if volatility < 0.005: prediction = "HOLD"
@@ -1920,6 +2066,23 @@ def predict(symbol: str = Query("AAPL")):
             trailing_stop_price = round(ep, 2)
         else:
             trailing_stop_price = round(ep - 1.5 * atr, 2)
+
+    # ── Livermore Pyramiding ──────────────────────────────────────────
+    # Add to position when up 10% — only in winners
+    # Never add to losers — Livermore's most important rule
+    pyramid_signal = False
+    pyramid_note   = ""
+    if symbol in position_tracker and direction == "BUY":
+        ep = position_tracker[symbol].get("entry_price", price)
+        profit_now = (price - ep) / ep * 100
+        if 10 <= profit_now < 20 and weinstein_stage2 and weekly_bull_tide:
+            pyramid_signal = True
+            pyramid_note   = f"Livermore: Add to winner +{profit_now:.1f}% — First Pyramid"
+        elif 20 <= profit_now < 30 and trend_score >= 8:
+            pyramid_signal = True
+            pyramid_note   = f"Livermore: Second Pyramid +{profit_now:.1f}% — Strong trend"
+    if pyramid_signal:
+        signals.append(f"🔺 {pyramid_note}")
 
     # ── Update tracker ────────────────────────────────────────────────
     if prediction in ("BUY","SELL"):
@@ -2076,6 +2239,9 @@ def predict(symbol: str = Query("AAPL")):
             "ma150": round(ma150, 2),
             "ma200": round(ma200, 2),
             "sector_uptrend":  sector_uptrend,
+            "mkt_stage2": mkt_stage2,
+            "mkt_stage4": mkt_stage4,
+            "mkt_return": round(mkt_return, 1),
             "sector_momentum": round(sec_momentum, 1),
             "rs_vs_index":  rs_rating,
             "rs_leader":    rs_leader,
@@ -2113,6 +2279,8 @@ def predict(symbol: str = Query("AAPL")):
                    "gradient_boosting": "BUY" if gb_pred==1 else "SELL"},
         "votes": int(votes), "regime": regime, "score": int(score),
         "a_plus_setup": a_plus_setup, "a_plus_score": a_plus_score,
+        "pyramid_signal": pyramid_signal,
+        "pyramid_note":   pyramid_note,
         "explainability": shap_sorted,
         "market_structure": {"support": round(support,2), "resistance": round(resistance,2), "atr": round(atr,2)},
         "trailing_stop_price": trailing_stop_price,
@@ -2198,6 +2366,11 @@ def scan_opportunities():
             entry = {
                 "symbol":        res["symbol"],
                 "price":         res["price"],
+                "a_plus_setup":  res.get("a_plus_setup", False),
+                "a_plus_score":  res.get("a_plus_score", 0),
+                "mkt_stage2":    res["davey_signals"].get("mkt_stage2", False),
+                "rs_leader":     res["davey_signals"].get("rs_leader", False),
+                "breakout_52w":  res["davey_signals"].get("breakout_52w", False),
                 "prediction":    res["prediction"],
                 "confidence":    res["confidence"],
                 "trend_score":   res["davey_signals"].get("trend_score", "0/9"),
