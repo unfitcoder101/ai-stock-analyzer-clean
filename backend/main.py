@@ -455,6 +455,16 @@ def prepare_features(df):
     df["williams_oversold"]   = df["williams_r"] < -80
     df["williams_overbought"] = df["williams_r"] > -20
 
+    # ── Larry Williams — Volatility Breakout System ───────────────────
+    # Entry = yesterday's close + (yesterday's range × 0.25)
+    # If today's price breaks above this level = BUY signal
+    # Simple but powerful — catches early momentum
+    df["williams_range"]     = df["High"].shift(1) - df["Low"].shift(1)
+    df["williams_buy_level"] = df["Close"].shift(1) + (df["williams_range"] * 0.25)
+    df["williams_sell_level"]= df["Close"].shift(1) - (df["williams_range"] * 0.25)
+    df["williams_vol_buy"]   = df["High"] > df["williams_buy_level"]
+    df["williams_vol_sell"]  = df["Low"]  < df["williams_sell_level"]
+
     # ── Gap Up / Gap Down Detection ───────────────────────────────────
     # Gap up above resistance on volume = institutional buying
     # Gaps rarely fill in strong uptrends = momentum continuation
@@ -777,13 +787,15 @@ def predict(symbol: str = Query("AAPL")):
     cup_and_handle = bool(latest.get("cup_and_handle", False))
     new_52w_high  = bool(latest.get("new_52w_high", False))
     williams_r          = float(latest.get("williams_r", -50))
+    williams_oversold   = bool(latest.get("williams_oversold", False))
+    williams_overbought = bool(latest.get("williams_overbought", False))
+    williams_vol_buy  = bool(latest.get("williams_vol_buy", False))
+    williams_vol_sell = bool(latest.get("williams_vol_sell", False))
     gap_up        = bool(latest.get("gap_up", False))
     gap_down      = bool(latest.get("gap_down", False))
     gap_up_big    = bool(latest.get("gap_up_big", False))
     gap_and_hold  = bool(latest.get("gap_and_hold", False))
     gap_and_fail  = bool(latest.get("gap_and_fail", False))
-    williams_oversold   = bool(latest.get("williams_oversold", False))
-    williams_overbought = bool(latest.get("williams_overbought", False))
     breakout_52w  = bool(latest.get("breakout_52w", False))
 
     # ── Darvas Box ────────────────────────────────────────────────────
@@ -1451,6 +1463,11 @@ def predict(symbol: str = Query("AAPL")):
     elif williams_overbought:
         signals.append(f"Williams %R {williams_r:.0f} — Overbought SELL Zone [Williams]"); score -= 2
 
+    if williams_vol_buy and weekly_bull_tide:
+        signals.append("Larry Williams Volatility Breakout BUY"); score += 2
+    elif williams_vol_sell and weekly_bear_tide:
+        signals.append("Larry Williams Volatility Breakdown SELL"); score -= 2
+
     # ── Earnings Surprise signals ─────────────────────────────────────
     if earnings_beat_big:
         signals.append(f"💥 Earnings Beat +{surprise_pct:.0f}% Surprise — Post-Earnings Drift"); score += 4
@@ -1484,6 +1501,11 @@ def predict(symbol: str = Query("AAPL")):
         signals.append(f"⛔ Market Breadth {breadth_pct:.0f}% above MA50 — Bear Market [Zweig]"); score -= 3
     elif breadth_mixed:
         signals.append(f"Market Breadth {breadth_pct:.0f}% — Mixed Market [Zweig]"); score -= 1
+
+    if rates_falling:
+        signals.append("💰 Interest Rates Falling — Zweig Monetary BUY"); score += 2
+    elif rates_rising:
+        signals.append("⚠️ Interest Rates Rising — Zweig Monetary Caution"); score -= 1
 
     # ── Relative Strength signals ─────────────────────────────────────
     if rs_leader:
@@ -1650,6 +1672,8 @@ def predict(symbol: str = Query("AAPL")):
                 if williams_oversold and weekly_bull_tide and score_ml >= 0.5: buy = True
                 # O: Gap and hold = strongest intraday confirmation
                 if gap_and_hold and trend_score >= 6: buy = True
+                # P: Larry Williams volatility breakout
+                if williams_vol_buy and williams_oversold and weekly_bull_tide: buy = True
                 if buy: prediction = "BUY"
 
         # ── TREND_DOWN ────────────────────────────────────────────────
@@ -1721,6 +1745,24 @@ def predict(symbol: str = Query("AAPL")):
         fii_net_today = 0; fii_net_5d = 0; dii_net_5d = 0
         fii_buying = True; fii_selling = False
         fii_strong_buy = False; dii_supporting = False; fii_buying_days = 0
+
+    # ── Zweig Monetary Filter ─────────────────────────────────────────
+    # Zweig: "Don't fight the Fed"
+    # When Fed cutting rates = bull market for stocks
+    # Approximate using 10-year treasury yield direction
+    try:
+        tnx = yf.download("^TNX", period="3mo", progress=False)
+        if not tnx.empty:
+            if isinstance(tnx.columns, pd.MultiIndex):
+                tnx.columns = tnx.columns.get_level_values(0)
+            rate_now   = float(tnx["Close"].iloc[-1])
+            rate_3mo   = float(tnx["Close"].iloc[0])
+            rates_falling = rate_now < rate_3mo    # rates falling = bullish
+            rates_rising  = rate_now > rate_3mo * 1.05  # rates rising 5%+ = bearish
+        else:
+            rates_falling = False; rates_rising = False
+    except:
+        rates_falling = False; rates_rising = False
 
     # ── Zweig Market Breadth ──────────────────────────────────────────
     # What % of stocks are above their 50-day MA?
