@@ -34,8 +34,13 @@ _cache_timestamp   = {}
 CACHE_TTL          = 3600  # 1 hour
 
 app = FastAPI()
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
-
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 # ── FII/DII Flow Cache ─────────────────────────────────────────────────
 _fii_cache = {}
 _fii_cache_time = 0
