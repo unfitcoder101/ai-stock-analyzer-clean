@@ -524,9 +524,8 @@ def prepare_features(df):
         (df["Low"] < df["Low"].shift(-2)),
         np.nan
     )
-    df["pivot_high_filled"] = df["pivot_high"].fillna(method="ffill")
-    df["pivot_low_filled"]  = df["pivot_low"].fillna(method="ffill")
-
+    df["pivot_high_filled"] = df["pivot_high"].ffill()
+    df["pivot_low_filled"]  = df["pivot_low"].ffill()
     # Livermore: price above last pivot high = line of least resistance = BUY
     df["livermore_breakout"] = df["Close"] > df["pivot_high_filled"].shift(1)
     # Livermore: price near pivot low = natural support = buy zone
