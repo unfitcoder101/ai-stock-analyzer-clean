@@ -34,6 +34,15 @@ _cache_timestamp   = {}
 CACHE_TTL          = 3600  # 1 hour
 
 app = FastAPI()
+
+@app.middleware("http")
+async def add_cors_headers(request, call_next):
+    response = await call_next(request)
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Access-Control-Allow-Methods"] = "*"
+    response.headers["Access-Control-Allow-Headers"] = "*"
+    return response
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -41,6 +50,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 # ── FII/DII Flow Cache ─────────────────────────────────────────────────
 _fii_cache = {}
 _fii_cache_time = 0
