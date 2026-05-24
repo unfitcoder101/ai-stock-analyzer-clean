@@ -37,9 +37,16 @@ app = FastAPI()
 
 @app.middleware("http")
 async def add_cors_headers(request, call_next):
+    if request.method == "OPTIONS":
+        from fastapi.responses import Response
+        response = Response()
+        response.headers["Access-Control-Allow-Origin"] = "*"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "*"
+        return response
     response = await call_next(request)
     response.headers["Access-Control-Allow-Origin"] = "*"
-    response.headers["Access-Control-Allow-Methods"] = "*"
+    response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
     response.headers["Access-Control-Allow-Headers"] = "*"
     return response
 
@@ -187,6 +194,8 @@ def log_experiment(version, change, results):
 def prepare_features(df):
     if df is None or df.empty or "Close" not in df.columns:
         return pd.DataFrame()
+    df = df.copy()
+    # Defragment to fix PerformanceWarning
     df = df.copy()
     df["Close"] = pd.to_numeric(df["Close"], errors="coerce")
     df.dropna(subset=["Close"], inplace=True)
@@ -589,6 +598,7 @@ def prepare_features(df):
     )
 
     df.dropna(subset=["RSI","MA20","MA50","ATR","ADX","BB_pos","MFI","stoch_k","zscore"], inplace=True)
+    df = df.copy()  # defragment
     return df
 
 
