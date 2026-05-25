@@ -604,9 +604,8 @@ def prepare_features(df):
 
 @app.on_event("startup")
 def load_models():
-    global dt_model, rf_model, lr_model, xgb_model, scaler, explainer
+    global dt_model, rf_model, lr_model, xgb_model, gb_model, scaler, explainer
     try:
-        
         import os
         base = os.path.dirname(os.path.abspath(__file__))
         dt_model  = joblib.load(os.path.join(base, "dt.pkl"))
@@ -615,14 +614,15 @@ def load_models():
         xgb_model = joblib.load(os.path.join(base, "xgb.pkl"))
         scaler    = joblib.load(os.path.join(base, "scaler.pkl"))
         explainer = joblib.load(os.path.join(base, "explainer.pkl"))
-        print("✅ Pre-trained models loaded in seconds")
         try:
             gb_model = joblib.load(os.path.join(base, "gb.pkl"))
         except:
             gb_model = None
-        print(f"✅ Ready to serve signals")
+        # Load feature cols to verify alignment
+        saved_cols = joblib.load(os.path.join(base, "feature_cols.pkl"))
+        print(f"✅ Models loaded — {len(saved_cols)} features: {saved_cols}")
     except Exception as e:
-        print(f"No saved models found, training now: {e}")
+        print(f"❌ Model load failed: {e}")
         _train_from_scratch()
 
 def _train_from_scratch():
