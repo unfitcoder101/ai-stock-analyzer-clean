@@ -303,9 +303,9 @@ def prepare_features(df):
     )
 
     # ── Percentile Exit — Davey Exit #5 ───────────────────────────────
-    df["close_pct_rank"] = df["Close"].rolling(5).apply(
-        lambda x: pd.Series(x).rank(pct=True).iloc[-1], raw=False
-    )
+    def _pct_rank(x):
+        return pd.Series(x).rank(pct=True).iloc[-1]
+    df["close_pct_rank"] = df["Close"].rolling(5).apply(_pct_rank, raw=False)
 
     # ── Z-Score — Aldridge Chapter 13 ─────────────────────────────────
     rolling_mean = df["Close"].rolling(20).mean()
@@ -669,13 +669,15 @@ def _train_from_scratch():
     for m in [dt_model, rf_model, lr_model, xgb_model]:
         m.fit(X_scaled, y)
     explainer = shap.TreeExplainer(xgb_model)
-    import os
+    import os, pickle
     base = os.path.dirname(os.path.abspath(__file__))
     joblib.dump(dt_model,  os.path.join(base, "dt.pkl"))
     joblib.dump(rf_model,  os.path.join(base, "rf.pkl"))
     joblib.dump(lr_model,  os.path.join(base, "lr.pkl"))
     joblib.dump(xgb_model, os.path.join(base, "xgb.pkl"))
     joblib.dump(scaler,    os.path.join(base, "scaler.pkl"))
+    joblib.dump(explainer, os.path.join(base, "explainer.pkl"))
+    joblib.dump(["RSI","MA20","MA50","momentum","volatility","ATR","ADX","BB_pos","vol_ratio","zscore","trend_score","MFI","stoch_k"], os.path.join(base, "feature_cols.pkl"))
     print("✅ Models trained and saved")
     print("✅ Models trained and saved")
 
