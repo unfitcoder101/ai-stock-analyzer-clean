@@ -804,6 +804,13 @@ document.addEventListener('click', e => {
 
 renderWatchlist();
 fetchStock('AAPL');
+
+// Keep Render alive — ping every 4 minutes
+setInterval(async () => {
+  try {
+    await fetch(`${API}/health`);
+  } catch(e) {}
+}, 4 * 60 * 1000);
 </script>
 </body>
 </html>
