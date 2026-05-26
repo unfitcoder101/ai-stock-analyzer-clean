@@ -601,7 +601,6 @@ def prepare_features(df):
     df = df.copy()  # defragment
     return df
 
-
 @app.on_event("startup")
 def load_models():
     global dt_model, rf_model, lr_model, xgb_model, gb_model, scaler, explainer
