@@ -1302,10 +1302,14 @@ def predict(symbol: str = Query("AAPL")):
     else:                                   regime = "RANGE"
 
     # ── ML ─────────────────────────────────────────────────────────────
-    if dt_model is None: return {"error": "Models not trained yet"}
-    feat_cols = ["RSI","MA20","MA50","momentum","volatility",
-                 "ATR","ADX","BB_pos","vol_ratio","zscore",
-                 "trend_score","MFI","stoch_k"]
+    feat_cols = [
+        "RSI","MA20","MA50","MA150","MA200",
+        "momentum","momentum_short","volatility",
+        "ATR","ADX","BB_pos","vol_ratio","zscore",
+        "trend_score","MFI","stoch_k",
+        "williams_r","darvas_breakout_up","livermore_breakout",
+        "gap_and_hold","new_52w_high","breakout_52w"
+    ]
     feat_cols = [c for c in feat_cols if c in latest.index]
     feat_df   = pd.DataFrame([latest[feat_cols]])
     features  = scaler.transform(feat_df)
