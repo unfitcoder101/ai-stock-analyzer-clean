@@ -1942,7 +1942,8 @@ def predict(symbol: str = Query("AAPL")):
         breadth_bear     = breadth_pct < 30   # avoid new longs
     except:
         breadth_pct = 50; breadth_bull = True
-        breadth_mixed = False; breadth_bear = Falserates_falling = False; rates_rising = False
+        breadth_mixed = False; breadth_bear = False
+        rates_falling = False; rates_rising = False
         mkt_stage2 = True; mkt_stage4 = False; mkt_return = 0
         fii_net_today = 0; fii_net_5d = 0; dii_net_5d = 0
         fii_buying = True; fii_selling = False
@@ -1951,7 +1952,7 @@ def predict(symbol: str = Query("AAPL")):
         pcr = 1.0; pcr_bullish = False; pcr_bearish = False
         sector_uptrend = True; sector_downtrend = False
         sec_momentum = 0; sector_strong = False; sector_weak = False
-        rs_vs_index = 0; rs_leader = False; rs_laggard = False; rs_rating = 0rates_falling = False; rates_rising = False
+        rs_vs_index = 0; rs_leader = False; rs_laggard = False; rs_rating = 0
 
     # ── Relative Strength vs Index (O'Neil #1 filter) ─────────────────
     # Is this stock outperforming its index over last 3 months?
