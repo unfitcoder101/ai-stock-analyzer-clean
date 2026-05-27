@@ -800,6 +800,11 @@ def predict(symbol: str = Query("AAPL")):
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     df = df.loc[:, ~df.columns.duplicated()]
+    # yfinance sometimes returns Price instead of Close
+    if "Close" not in df.columns and "Price" in df.columns:
+        df["Close"] = df["Price"]
+    if "Close" not in df.columns:
+        return {"error": "Invalid symbol"}
     df["Close"] = pd.to_numeric(df["Close"], errors="coerce")
     df.dropna(inplace=True)
     if df.empty: return {"error": "Invalid symbol"}
