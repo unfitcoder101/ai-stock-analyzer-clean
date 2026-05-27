@@ -2384,57 +2384,68 @@ def scan_opportunities():
         "TSM","ASML","NVO","BABA","JD","PDD","SONY","TM","SAP",
     ]
 
-    buy_signals  = []
-    hold_signals = []
-    errors       = []
+   buy_signals = []
+    errors      = []
+    from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    for s in symbols:
+    def scan_one(s):
         try:
-            import threading
-            result = [None]
-            def run(): result[0] = predict(s)
-            t = threading.Thread(target=run)
-            t.start()
-            t.join(timeout=15)
-            res = result[0]
+            res = predict(s)
             if res is None or "error" in res:
-                errors.append(s)
-                continue
-            entry = {
+                return None
+            return {
                 "symbol":        res["symbol"],
                 "price":         res["price"],
-                "a_plus_setup":  res.get("a_plus_setup", False),
-                "a_plus_score":  res.get("a_plus_score", 0),
-                "mkt_stage2":    res["davey_signals"].get("mkt_stage2", False),
-                "rs_leader":     res["davey_signals"].get("rs_leader", False),
-                "breakout_52w":  res["davey_signals"].get("breakout_52w", False),
                 "prediction":    res["prediction"],
                 "confidence":    res["confidence"],
+                "a_plus_setup":  res.get("a_plus_setup", False),
+                "a_plus_score":  res.get("a_plus_score", 0),
                 "trend_score":   res["davey_signals"].get("trend_score", "0/9"),
                 "weinstein":     res["davey_signals"].get("weinstein_stage", 0),
                 "vcp":           res["davey_signals"].get("vcp_setup", False),
                 "triple_screen": res["davey_signals"].get("triple_screen_buy", False),
+                "darvas":        res["davey_signals"].get("darvas_breakout_up", False),
+                "livermore":     res["davey_signals"].get("livermore_breakout", False),
+                "breakout_52w":  res["davey_signals"].get("breakout_52w", False),
+                "rs_leader":     res["davey_signals"].get("rs_leader", False),
+                "mkt_stage2":    res["davey_signals"].get("mkt_stage2", True),
+                "sector_up":     res["davey_signals"].get("sector_uptrend", True),
+                "weekly_bull":   res["davey_signals"].get("weekly_bull_tide", False),
+                "adx_zone":      res["davey_signals"].get("adx_zone", ""),
                 "regime":        res["regime"],
                 "eps_growth":    res["fundamental"].get("eps_growth", 0),
+                "stop_loss":     res["trade_plan"].get("stop_loss", "-"),
+                "target":        res["trade_plan"].get("target", "-"),
+                "risk_reward":   res["trade_plan"].get("risk_reward", "-"),
             }
-            if res["prediction"] == "BUY":
-                buy_signals.append(entry)
-            else:
-                hold_signals.append(entry)
         except:
-            errors.append(s)
-            continue
+            return None
 
-    buy_signals.sort(key=lambda x: x["confidence"], reverse=True)
+    with ThreadPoolExecutor(max_workers=15) as executor:
+        futures = {executor.submit(scan_one, s): s for s in symbols}
+        for future in as_completed(futures):
+            result = future.result()
+            if result:
+                if result["prediction"] == "BUY":
+                    buy_signals.append(result)
+                else:
+                    errors.append(futures[future])
+
+    # Sort by A+ score first then confidence
+    buy_signals.sort(key=lambda x: (x["a_plus_score"], x["confidence"]), reverse=True)
+
+    # Filter A+ only signals separately
+    a_plus_signals = [s for s in buy_signals if s["a_plus_setup"]]
 
     return {
         "scan_time":      str(datetime.now()),
         "total_scanned":  len(symbols),
         "buy_count":      len(buy_signals),
-        "hold_count":     len(hold_signals),
+        "a_plus_count":   len(a_plus_signals),
         "error_count":    len(errors),
-        "buy_signals":    buy_signals,
-        "top_pick":       buy_signals[0] if buy_signals else None,
+        "a_plus_signals": a_plus_signals,   # ← YOUR DAILY TRADES
+        "buy_signals":    buy_signals,       # ← ALL BUY signals
+        "top_pick":       a_plus_signals[0] if a_plus_signals else buy_signals[0] if buy_signals else None,
     }
 
 @app.get("/top-opportunity")
