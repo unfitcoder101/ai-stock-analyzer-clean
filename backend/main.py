@@ -2384,7 +2384,7 @@ def scan_opportunities():
         "TSM","ASML","NVO","BABA","JD","PDD","SONY","TM","SAP",
     ]
 
-   buy_signals = []
+    buy_signals = []
     errors      = []
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
