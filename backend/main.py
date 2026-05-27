@@ -1357,6 +1357,22 @@ def predict(symbol: str = Query("AAPL")):
     total_models = 5 if gb_model else 4
     agreement = f"{votes}/{total_models} models bullish"
 
+    # ── A+ Setup Score — only trade the best setups ───────────────────
+    a_plus_conditions = sum([
+        trend_score >= 7,
+        weinstein_stage2,
+        vcp_setup or darvas_breakout_up or breakout_52w,
+        triple_screen_buy or livermore_breakout,
+        eps_accelerating,
+        fisher_score >= 4,
+        rs_leader,
+        sector_uptrend,
+        gap_and_hold,
+        weekly_bull_tide,
+    ])
+    a_plus_setup    = a_plus_conditions >= 5
+    a_plus_score    = a_plus_conditions
+
     # ── Signals ────────────────────────────────────────────────────────
     signals, score = [], 0
 
@@ -1648,28 +1664,7 @@ def predict(symbol: str = Query("AAPL")):
         signals.append(f"⚠️ Sector Downtrend {sec_momentum:.1f}% — Tide Falling"); score -= 2
     elif sector_downtrend:
         signals.append("Sector in Downtrend — Headwind"); score -= 1
-    # L3e: RS Laggard — never buy stocks underperforming their index
-    elif rs_laggard and regime == "TREND_UP":
-        prediction = "HOLD"
-        # L3f: Zweig bear market breadth — no new longs when market is sick
-    elif breadth_bear:
-        prediction = "HOLD"
-
-    # L3g: FII heavy selling — don't buy when foreigners are exiting India
-    elif fii_selling and ".NS" in symbol and not vix_extreme_fear:
-        prediction = "HOLD"
     
-    # L3h: Market itself in Stage 4 — no new longs
-    elif mkt_stage4 and not vix_extreme_fear:
-        prediction = "HOLD"
-    
-    # L3i: Never average down — Livermore's most important rule
-    # If stock is below entry price and giving BUY signal = averaging down = NEVER
-    elif (symbol in position_tracker and 
-          direction == "BUY" and 
-          price < position_tracker[symbol].get("entry_price", price) * 0.95):
-        prediction = "HOLD"
-        signals.append("⛔ Livermore: Never Average Down — Price Below Entry")
 
     # ── 52-Week High Breakout ─────────────────────────────────────────
     if breakout_52w:
@@ -1714,21 +1709,7 @@ def predict(symbol: str = Query("AAPL")):
     if oneil_hold_exception:
         signals.append(f"🚀 +{profit_pct:.1f}% in {bars_held} days — O'Neil Hold Exception (fast mover)")
 
-    # ── A+ Setup Score — only trade the best setups ───────────────────
-    a_plus_conditions = sum([
-        trend_score >= 7,
-        weinstein_stage2,
-        vcp_setup or darvas_breakout_up or breakout_52w,
-        triple_screen_buy or livermore_breakout,
-        eps_accelerating,
-        fisher_score >= 4,
-        rs_leader,
-        sector_uptrend,
-        gap_and_hold,
-        weekly_bull_tide,
-    ])
-    a_plus_setup    = a_plus_conditions >= 5
-    a_plus_score    = a_plus_conditions
+    
 
     technical_score = round(((score + 12) / 24) * 100, 2)
     confidence = round(0.5 * ml_confidence + 0.3 * technical_score + 0.2 * sentiment_score_norm, 2)
@@ -1762,6 +1743,29 @@ def predict(symbol: str = Query("AAPL")):
     # L3d: Sector downtrend — don't fight sector headwind
     elif sector_downtrend and regime == "TREND_UP" and not vix_extreme_fear:
         prediction = "HOLD"
+
+    # L3e: RS Laggard — never buy stocks underperforming their index
+    elif rs_laggard and regime == "TREND_UP":
+        prediction = "HOLD"
+
+    # L3f: Zweig bear market breadth — no new longs when market is sick
+    elif breadth_bear:
+        prediction = "HOLD"
+
+    # L3g: FII heavy selling — don't buy when foreigners are exiting India
+    elif fii_selling and ".NS" in symbol and not vix_extreme_fear:
+        prediction = "HOLD"
+
+    # L3h: Market itself in Stage 4 — no new longs
+    elif mkt_stage4 and not vix_extreme_fear:
+        prediction = "HOLD"
+
+    # L3i: Never average down
+    elif (symbol in position_tracker and
+          direction == "BUY" and
+          price < position_tracker[symbol].get("entry_price", price) * 0.95):
+        prediction = "HOLD"
+        signals.append("⛔ Livermore: Never Average Down — Price Below Entry")
 
     # L4: Lynch Debt Danger — never buy companies with massive debt
     # A company with debt/equity above 2 can blow up regardless of technicals
