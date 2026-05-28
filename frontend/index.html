@@ -353,7 +353,7 @@ body {
 </div>
 
 <script>
-const API = 'https://stocksignal-backend-mcfs.onrender.com';
+const API = "https://stocksignal-backend-mcfs.onrender.com";
 let currentSymbol = 'AAPL';
 let watchlist = JSON.parse(localStorage.getItem('watchlist') || '["AAPL","TSLA"]');
 
@@ -402,9 +402,34 @@ async function fetchStock(symbol) {
     // ── Signals ───────────────────────────────────────────────────────
     const sigEl = document.getElementById('signals');
     if (sigEl && d.signals) sigEl.innerHTML = d.signals.map(s => {
-      const c = s.includes('✅')||s.includes('BUY')||s.includes('Bullish')||s.includes('Oversold')||s.includes('Positive') ? '#00ff41'
-              : s.includes('⛔')||s.includes('⚠️')||s.includes('SELL')||s.includes('Bearish')||s.includes('Overbought')||s.includes('Declining') ? '#ff003c'
-              : '#ffcc00';
+      const c = (
+    sig.includes("⛔") || 
+    sig.includes("Bearish") || 
+    sig.includes("SELL") ||
+    sig.includes("Overbought") ||
+    sig.includes("Divergence") && sig.includes("Bearish") ||
+    sig.includes("Distribution") ||
+    sig.includes("Declining") ||
+    sig.includes("Stage 4") ||
+    sig.includes("DANGER") ||
+    sig.includes("Exit") ||
+    sig.includes("Laggard") ||
+    sig.includes("Bear")
+) ? '#ff003c' : (
+    sig.includes("✅") ||
+    sig.includes("BUY") ||
+    sig.includes("Bullish") ||
+    sig.includes("Oversold") ||
+    sig.includes("Leader") ||
+    sig.includes("Stage 2") ||
+    sig.includes("A+ SETUP") ||
+    sig.includes("Breakout") ||
+    sig.includes("⭐") ||
+    sig.includes("💰") ||
+    sig.includes("🚀") ||
+    sig.includes("Growth") ||
+    sig.includes("Rising")
+) ? '#00ff41' : '#00f5ff'
 
       const tag = clean.includes('Minervini')||clean.includes('VCP')||clean.includes('Trend Template') ? '🔵' :
                   clean.includes('Weinstein')||clean.includes('Stage') ? '🟣' :
