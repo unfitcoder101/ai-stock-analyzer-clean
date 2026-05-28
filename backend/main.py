@@ -2760,6 +2760,198 @@ def portfolio_backtest(mode: str = "simple"):
             "sharpe_ratio": sharpe, "win_rate": round(win_rate,2),
             "max_drawdown": round(dd*100,2), "trades": total}
 
+@app.get("/morning-scan")
+def morning_scan():
+    """
+    Fast morning scan — returns only BUY signal stock names
+    Use this instead of /scan for speed
+    """
+    symbols = [
+        # NIFTY 50 — Large Cap
+        "RELIANCE.NS","TCS.NS","HDFCBANK.NS","INFY.NS","ICICIBANK.NS",
+        "HINDUNILVR.NS","ITC.NS","SBIN.NS","BHARTIARTL.NS","KOTAKBANK.NS",
+        "LT.NS","AXISBANK.NS","MARUTI.NS","BAJFINANCE.NS","TITAN.NS",
+        "ASIANPAINT.NS","WIPRO.NS","HCLTECH.NS","SUNPHARMA.NS","ONGC.NS",
+        "NTPC.NS","POWERGRID.NS","TATASTEEL.NS","ADANIENT.NS","ADANIPORTS.NS",
+        "JSWSTEEL.NS","ULTRACEMCO.NS","NESTLEIND.NS","DRREDDY.NS","BAJAJFINSV.NS",
+        "DIVISLAB.NS","CIPLA.NS","TECHM.NS","GRASIM.NS","HEROMOTOCO.NS",
+        "EICHERMOT.NS","BRITANNIA.NS","HAVELLS.NS","PIDILITIND.NS","DABUR.NS",
+        "MARICO.NS","COALINDIA.NS","HINDALCO.NS","TATAMOTORS.NS","VEDL.NS",
+        # NIFTY MIDCAP 150
+        "PERSISTENT.NS","COFORGE.NS","MPHASIS.NS","IRCTC.NS","RVNL.NS",
+        "SUZLON.NS","RECLTD.NS","PFC.NS","IRFC.NS","HUDCO.NS",
+        "CANBK.NS","BANKBARODA.NS","UNIONBANK.NS","TATACOMM.NS","HFCL.NS",
+        "APOLLOHOSP.NS","FORTIS.NS","MAXHEALTH.NS","LUPIN.NS","TORNTPHARM.NS",
+        "MANKIND.NS","AUROPHARMA.NS","IPCALAB.NS","ALKEM.NS","LAURUSLABS.NS",
+        "TATAPOWER.NS","ADANIGREEN.NS","NHPC.NS","SJVN.NS","IREDA.NS",
+        "JUBLFOOD.NS","INDHOTEL.NS","NMDC.NS","BERGEPAINT.NS","MUTHOOTFIN.NS",
+        "CHOLAFIN.NS","ICICIPRULI.NS","SBILIFE.NS","HDFCLIFE.NS","HDFCAMC.NS",
+        "ANGELONE.NS","CDSL.NS","CAMS.NS","ZOMATO.NS","NAUKRI.NS",
+        "TRENT.NS","DMART.NS","MCX.NS","TATACHEM.NS","DEEPAKNTR.NS",
+        "POLYCAB.NS","KEI.NS","ASTRAL.NS","RATNAMANI.NS","APLAPOLLO.NS",
+        "BALKRISIND.NS","MOTHERSON.NS","APOLLOTYRE.NS","MRF.NS","CEATLTD.NS",
+        "BIOCON.NS","GLAND.NS","GRANULES.NS","NATCOPHARM.NS","AJANTPHARM.NS",
+        "PIIND.NS","NAVINFLUOR.NS","FINEORG.NS","AARTI.NS","SUMICHEM.NS",
+        "GMRINFRA.NS","IRB.NS","KNRCON.NS","NBCC.NS","RITES.NS","PNCINFRA.NS",
+        "RAILTEL.NS","TORNTPOWER.NS","CESC.NS","INDIGRID.NS",
+        "MOIL.NS","NATIONALUM.NS","WELCORP.NS","JKTYRE.NS",
+        "MOTILALOS.NS","IIFL.NS","FIVESTAR.NS","CREDITACC.NS",
+        "KFINTECH.NS","360ONE.NS","NYKAA.NS","POLICYBZR.NS","PAYTM.NS",
+        "DELHIVERY.NS","INDIAMART.NS","FINOLEX.NS","SAPPHIRE.NS",
+        # NIFTY SMALLCAP — high momentum targets
+        "RVNL.NS","IRFC.NS","HUDCO.NS","HFCL.NS","RAILTEL.NS",
+        "SJVN.NS","IREDA.NS","NBCC.NS","RITES.NS","PNCINFRA.NS",
+        "KALYANKJIL.NS","SENCO.NS","WESTLIFE.NS","DEVYANI.NS","EIHOTEL.NS",
+        "RPOWER.NS","JPPOWER.NS","SAIL.NS","NMDC.NS","MOIL.NS",
+        "TATACHEM.NS","DEEPAKNTR.NS","AARTI.NS","FINEORG.NS","NAVINFLUOR.NS",
+        "IPCALAB.NS","LAURUSLABS.NS","GRANULES.NS","NATCOPHARM.NS","AJANTPHARM.NS",
+        "WELCORP.NS","RATNAMANI.NS","JKTYRE.NS","CEATLTD.NS","APOLLOTYRE.NS",
+        "MOTHERSON.NS","FINOLEX.NS","APLAPOLLO.NS","BALKRISIND.NS",
+        "CREDITACC.NS","ARMANFIN.NS","FIVESTAR.NS","CHOLAFIN.NS","MUTHOOTFIN.NS",
+        "SUNTV.NS","ZEEL.NS","PVRINOX.NS","INDHOTEL.NS","WESTLIFE.NS",
+        "GMRINFRA.NS","IRB.NS","KNRCON.NS","INDIGRID.NS",
+        # BANKING & FINANCE
+        "HDFCBANK.NS","ICICIBANK.NS","SBIN.NS","KOTAKBANK.NS","AXISBANK.NS",
+        "BAJFINANCE.NS","BAJAJFINSV.NS","CHOLAFIN.NS","MUTHOOTFIN.NS",
+        "ICICIPRULI.NS","SBILIFE.NS","HDFCLIFE.NS","HDFCAMC.NS",
+        "ANGELONE.NS","CDSL.NS","CAMS.NS","KFINTECH.NS","360ONE.NS",
+        "IIFL.NS","MOTILALOS.NS","FIVESTAR.NS","CREDITACC.NS","ARMANFIN.NS",
+        "CANBK.NS","BANKBARODA.NS","UNIONBANK.NS","INDIANB.NS","FEDERALBNK.NS",
+        "IDFCFIRSTB.NS","BANDHANBNK.NS","AUBANK.NS","RBLBANK.NS",
+        # IT & TECH
+        "TCS.NS","INFY.NS","WIPRO.NS","HCLTECH.NS","TECHM.NS",
+        "PERSISTENT.NS","COFORGE.NS","MPHASIS.NS","LTIM.NS","OFSS.NS",
+        "TATAELXSI.NS","KPITTECH.NS","ZENSARTECH.NS","NIITTECH.NS",
+        # PHARMA
+        "SUNPHARMA.NS","DRREDDY.NS","CIPLA.NS","LUPIN.NS","MANKIND.NS",
+        "AUROPHARMA.NS","IPCALAB.NS","ALKEM.NS","LAURUSLABS.NS","BIOCON.NS",
+        "GLAND.NS","GRANULES.NS","NATCOPHARM.NS","AJANTPHARM.NS","TORNTPHARM.NS",
+        "DIVISLAB.NS","ABBOTINDIA.NS","PFIZER.NS","SANOFI.NS",
+        # AUTO
+        "MARUTI.NS","TATAMOTORS.NS","HEROMOTOCO.NS","EICHERMOT.NS","BAJAJ-AUTO.NS",
+        "MOTHERSON.NS","BALKRISIND.NS","APOLLOTYRE.NS","MRF.NS","CEATLTD.NS","JKTYRE.NS",
+        # INFRA & PSU
+        "LT.NS","NTPC.NS","POWERGRID.NS","TATAPOWER.NS","ADANIGREEN.NS",
+        "NHPC.NS","SJVN.NS","IREDA.NS","RVNL.NS","IRFC.NS","HUDCO.NS",
+        "NBCC.NS","RITES.NS","PNCINFRA.NS","RAILTEL.NS","GMRINFRA.NS","IRB.NS",
+        "RECLTD.NS","PFC.NS","TORNTPOWER.NS","CESC.NS","INDIGRID.NS",
+        # CONSUMER
+        "HINDUNILVR.NS","ITC.NS","NESTLEIND.NS","BRITANNIA.NS","DABUR.NS",
+        "MARICO.NS","PIDILITIND.NS","ASIANPAINT.NS","BERGEPAINT.NS",
+        "JUBLFOOD.NS","WESTLIFE.NS","DEVYANI.NS","TRENT.NS","DMART.NS",
+        # METALS
+        "TATASTEEL.NS","JSWSTEEL.NS","HINDALCO.NS","VEDL.NS","COALINDIA.NS",
+        "NMDC.NS","MOIL.NS","NATIONALUM.NS","WELCORP.NS","SAIL.NS",
+        
+        # US MEGA CAP TECH
+        "AAPL","MSFT","GOOGL","AMZN","META","NVDA","TSLA","AMD","QCOM",
+        "INTC","TXN","MU","AMAT","AVGO","KLAC","LRCX","MRVL","ARM","SMCI",
+        "ORCL","NOW","ADBE","CRM","INTU","WDAY","TEAM","HUBS","SNOW","DELL",
+        # US CLOUD + CYBER
+        "PLTR","CRWD","NET","ZS","DDOG","MDB","GTLB","OKTA","ESTC","DOCN",
+        "PANW","FTNT","S","CYBR","TENB","RPM",
+        # US CONSUMER TECH
+        "NFLX","SPOT","RBLX","COIN","HOOD","SOFI","UBER","DASH","ABNB","BKNG",
+        "EXPE","LYFT","AFRM","UPST","ETSY","PINS","SNAP","RDDT",
+        # US FINANCE
+        "JPM","GS","MS","BAC","WFC","C","BLK","SCHW","AXP","V","MA","PYPL",
+        "COIN","SQ","HOOD","SOFI","NU","AFRM",
+        # US HEALTHCARE + BIOTECH
+        "LLY","UNH","JNJ","ABBV","MRK","AMGN","VRTX","ISRG","REGN","MRNA",
+        "BIIB","GILD","BMY","PFE","DXCM","SYK","MDT","BSX","ILMN","ALGN",
+        "INCY","SGEN","EXEL","NKTR","RARE",
+        # US CONSUMER
+        "WMT","TGT","COST","HD","LOW","MCD","SBUX","NKE","LULU","TJX",
+        "ROSS","KO","PEP","PG","MDLZ","HSY","GIS","DG","DLTR","ULTA",
+        "ROST","BURL","GPS","ANF","AEO",
+        # US ENERGY
+        "XOM","CVX","COP","SLB","HAL","EOG","PXD","MPC","VLO","PSX",
+        "OXY","DVN","FANG","APA","HES",
+        # US INDUSTRIAL + DEFENCE
+        "BA","CAT","DE","GE","HON","MMM","LMT","RTX","NOC","GD",
+        "ITW","EMR","ROK","PH","CMI","TDG","HWM","TXT",
+        # US SEMICONDUCTOR
+        "NVDA","AMD","INTC","AVGO","QCOM","TXN","MU","AMAT","KLAC","LRCX",
+        "MRVL","ARM","MCHP","SWKS","QRVO","ONTO","ACLS","WOLF",
+        # US REAL ESTATE + REIT
+        "AMT","PLD","CCI","EQIX","DLR","O","WELL","VTR","SPG","PSA",
+        # US EV + CLEAN ENERGY
+        "TSLA","RIVN","LCID","NIO","XPEV","LI","FSR","CHPT","BLNK","EVGO",
+        "ENPH","SEDG","RUN","FSLR","ARRY","SPWR",
+        # GLOBAL ADR
+        "TSM","ASML","NVO","BABA","JD","PDD","SONY","TM","SAP",
+        "BIDU","NTES","SE","GRAB","GRAB","MELI","NU","GLOB",
+    ]
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    results = []
+
+    def quick_scan(s):
+        try:
+            df = get_stock_data(s)
+            if df is None or df.empty:
+                return None
+            df = prepare_features(df)
+            if df is None or df.empty or len(df) < 60:
+                return None
+            latest = df.iloc[-1]
+            # Quick filters only — no fundamentals, no FII, no breadth
+            trend_score = int(latest.get("trend_score", 0))
+            weinstein2  = bool(latest.get("weinstein_stage2", False))
+            weekly_bull = bool(latest.get("weekly_bull_tide", False))
+            adx         = float(latest.get("ADX", 25))
+            rsi         = float(latest.get("RSI", 50))
+            vcp         = bool(latest.get("vcp_setup", False))
+            darvas      = bool(latest.get("darvas_breakout_up", False))
+            livermore   = bool(latest.get("livermore_breakout", False))
+            breakout52w = bool(latest.get("breakout_52w", False))
+            ma20        = float(latest.get("MA20", 0))
+            ma50        = float(latest.get("MA50", 0))
+            # Quick score
+            score = 0
+            if trend_score >= 7: score += 3
+            if weinstein2:       score += 2
+            if weekly_bull:      score += 2
+            if adx < 40:         score += 1
+            if vcp:              score += 2
+            if darvas:           score += 2
+            if livermore:        score += 1
+            if breakout52w:      score += 3
+            if ma20 > ma50:      score += 1
+            if rsi < 70:         score += 1
+            if score >= 8:
+                return {
+                    "symbol":      s,
+                    "score":       score,
+                    "trend":       f"{trend_score}/9",
+                    "stage2":      weinstein2,
+                    "vcp":         vcp,
+                    "darvas":      darvas,
+                    "breakout52w": breakout52w,
+                    "livermore":   livermore,
+                    "rsi":         round(rsi, 1),
+                    "adx":         round(adx, 1),
+                }
+        except:
+            return None
+
+    with ThreadPoolExecutor(max_workers=20) as executor:
+        futures = {executor.submit(quick_scan, s): s for s in symbols}
+        for future in as_completed(futures):
+            result = future.result()
+            if result:
+                results.append(result)
+
+    results.sort(key=lambda x: x["score"], reverse=True)
+
+    return {
+        "scan_time":   str(datetime.now()),
+        "scanned":     len(symbols),
+        "found":       len(results),
+        "candidates":  results,
+        "note": "These are pre-filtered candidates. Search each in /predict for full analysis."
+    }
 
 @app.get("/paper-trades")
 def get_paper_trades():
