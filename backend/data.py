@@ -8,15 +8,19 @@ def get_stock_data(symbol):
     try:
         df = yf.download(symbol, period="2y", progress=False, auto_adjust=True)
         if df is None or df.empty:
+            print(f"Empty data for {symbol}")
             return pd.DataFrame()
         if isinstance(df.columns, pd.MultiIndex):
             df.columns = df.columns.get_level_values(0)
         df = df.loc[:, ~df.columns.duplicated()]
+        print(f"{symbol} columns: {list(df.columns)}")
         if "Close" not in df.columns:
+            print(f"No Close column for {symbol}, columns: {list(df.columns)}")
             return pd.DataFrame()
         df.dropna(inplace=True)
         return df
-    except:
+    except Exception as e:
+        print(f"get_stock_data error {symbol}: {e}")
         return pd.DataFrame()
 
 def get_stock_info(symbol):
