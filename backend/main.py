@@ -1781,8 +1781,9 @@ def predict(symbol: str = Query("AAPL")):
     else:
         # ── TREND_UP ──────────────────────────────────────────────────
         if regime == "TREND_UP":
-            if market_top_warning:
+            if market_top_warning and a_plus_score < 5:
                 prediction = "HOLD"
+    # else let it through — other filters will catch it
             else:
                 buy = False
                 if valid_breakout_up and (adx_flat or adx_trending) and atr_breakout_up and vol_breakout and range_contracting: buy = True
