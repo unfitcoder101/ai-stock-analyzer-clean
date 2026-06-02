@@ -26,7 +26,7 @@ scaler = None; explainer = None
 model_weights = {"dt": 0.20, "rf": 0.20, "lr": 0.20, "xgb": 0.20, "gb": 0.20}
 model_performance = {"dt": [], "rf": [], "lr": [], "xgb": []}
 last_trade_time = None
-paper_trades = []; paper_balance = 10000; open_positions = []
+paper_trades = []; paper_balance = 100000; open_positions = []
 position_tracker = {}
 # Cache fundamentals — prevents yfinance rate limiting
 _fundamental_cache = {}
@@ -715,7 +715,7 @@ def search_stock(query: str):
 
 
 @app.get("/predict")
-def predict(symbol: str = Query("AAPL")):
+def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
     global last_trade_time, paper_trades, open_positions, position_tracker
 
     breadth_pct = 50; breadth_bull = True
@@ -2083,7 +2083,7 @@ def predict(symbol: str = Query("AAPL")):
     # ── Serial Correlation — Davey Entry #16 ─────────────────────────
     last_trade_data = position_tracker.get("_last_trade", {})
     last_trade_date = last_trade_data.get("date", None)
-    if last_trade_date:
+    if track and last_trade_date:
         days_since = (datetime.now() - last_trade_date).days
         wait_days  = 5 if last_trade_data.get("result","none") == "loss" else 2
         if days_since < wait_days:
@@ -2123,7 +2123,7 @@ def predict(symbol: str = Query("AAPL")):
         signals.append(f"🔺 {pyramid_note}")
 
     # ── Update tracker ────────────────────────────────────────────────
-    if prediction in ("BUY","SELL"):
+    if track and prediction in ("BUY","SELL"):
         last_trade_time = datetime.now()
         position_tracker[symbol] = {
             "bars_held": 0, "entry_price": price,
@@ -2138,7 +2138,7 @@ def predict(symbol: str = Query("AAPL")):
     # ── Trade plan ────────────────────────────────────────────────────
     support    = float(df["Low"].rolling(20).min().iloc[-1])
     resistance = float(df["High"].rolling(20).max().iloc[-1])
-    capital        = 10000
+    capital        = 100000
     # Tharp position sizing — dynamic based on market type
     # Volatile markets = smaller size, quiet markets = normal size
     if vol_extreme:
@@ -2151,9 +2151,13 @@ def predict(symbol: str = Query("AAPL")):
         risk_per_trade = 0.02
 
     if prediction == "BUY":
-        entry = price; stop_loss = round(price - 1.5*atr, 2); target = round(price + 2.0*atr, 2)
+        entry = round(price, 2)
+        stop_loss = round(entry * 0.92, 2)
+        target = round(entry * 1.16, 2)
     elif prediction == "SELL":
-        entry = price; stop_loss = round(price + 1.5*atr, 2); target = round(price - 2.0*atr, 2)
+        entry = round(price, 2)
+        stop_loss = round(entry * 1.08, 2)
+        target = round(entry * 0.84, 2)
     else:
         entry = stop_loss = target = "-"
 
@@ -2228,6 +2232,8 @@ def predict(symbol: str = Query("AAPL")):
             "roe_strong":        roe_strong,
         },
         "davey_signals": {
+            "rsi": round(rsi, 2),
+            "trend_score_num": trend_score,
             "adx": round(adx,2),
             "adx_zone": "FLAT" if adx_flat else "TRENDING" if adx_trending else "EXHAUSTED",
             "three_amigos_buy": three_amigos_buy, "three_amigos_sell": three_amigos_sell,
@@ -2391,7 +2397,7 @@ def scan_opportunities():
 
     def scan_one(s):
         try:
-            res = predict(s)
+            res = predict(s, track=False)
             if res is None or "error" in res:
                 return None
             return {
@@ -2512,7 +2518,7 @@ def top_opportunity():
     for s in symbols:
         try:
             import signal as sig
-            res = predict(s)
+            res = predict(s, track=False)
             if "confidence" in res and isinstance(res["confidence"], (int, float)):
                 results.append({"symbol": res["symbol"], "confidence": res["confidence"],
                                  "prediction": res["prediction"]})
@@ -2520,7 +2526,7 @@ def top_opportunity():
     results.sort(key=lambda x: x["confidence"], reverse=True)
     top5       = results[:5]
     total_conf = sum(s["confidence"] for s in top5) or 1
-    capital    = 10000
+    capital    = 100000
     return {
         "total_capital": capital,
         "portfolio": [{"symbol": s["symbol"], "prediction": s["prediction"],
@@ -2645,7 +2651,7 @@ def backtest(symbol: str = "AAPL"):
 @app.get("/simulate-profit")
 def simulate_profit(symbol: str = "AAPL"):
     df = get_stock_data(symbol); df = prepare_features(df)
-    capital = 10000
+    capital = 100000
     for i in range(50, len(df)-1):
         row = df.iloc[i]
         feat = pd.DataFrame([row[["RSI","MA20","MA50","momentum","volatility"]]])
@@ -2653,7 +2659,7 @@ def simulate_profit(symbol: str = "AAPL"):
         pred = rf_model.predict(f)[0]
         nxt  = float(df.iloc[i+1]["Close"]); cur = float(row["Close"])
         capital += (nxt-cur) if pred==1 else (cur-nxt)
-    return {"final_capital": round(capital,2), "profit": round(capital-10000,2)}
+    return {"final_capital": round(capital,2), "profit": round(capital-100000,2)}
 
 
 @app.get("/model-stats")
@@ -2909,6 +2915,10 @@ def morning_scan():
             breakout52w = bool(latest.get("breakout_52w", False))
             ma20        = float(latest.get("MA20", 0))
             ma50        = float(latest.get("MA50", 0))
+            stage4 = bool(latest.get("weinstein_stage4", False))
+            stage3 = bool(latest.get("weinstein_stage3", False))
+            if stage4 or stage3 or rsi > 78 or adx > 55:
+                return None
             # Quick score
             score = 0
             if trend_score >= 7: score += 3
@@ -2921,6 +2931,12 @@ def morning_scan():
             if breakout52w:      score += 3
             if ma20 > ma50:      score += 1
             if rsi < 70:         score += 1
+
+            stage4 = bool(latest.get("weinstein_stage4", False))
+            stage3 = bool(latest.get("weinstein_stage3", False))
+            if stage4 or stage3 or rsi > 78 or adx > 55:
+                return None
+            
             if score >= 8:
                 return {
                     "symbol":      s,
