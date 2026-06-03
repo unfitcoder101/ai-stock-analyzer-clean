@@ -1167,6 +1167,7 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
         above_ma50 = 0
         for bsym in breadth_symbols:
             try:
+                time.sleep(0.3)
                 bdf = yf.download(bsym, period="3mo", progress=False)
                 if not bdf.empty:
                     if isinstance(bdf.columns, pd.MultiIndex):
@@ -1187,7 +1188,9 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
     # ── Relative Strength vs Index ────────────────────────────────────
     try:
         index_sym = "^NSEI" if ".NS" in symbol else "^GSPC"
+        time.sleep(0.5)
         idx_df    = yf.download(index_sym, period="3mo", progress=False)
+        time.sleep(0.3)
         stk_df    = yf.download(symbol, period="3mo", progress=False)
         if not idx_df.empty and not stk_df.empty:
             if isinstance(idx_df.columns, pd.MultiIndex):
