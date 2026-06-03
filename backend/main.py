@@ -35,6 +35,87 @@ CACHE_TTL          = 3600  # 1 hour
 
 app = FastAPI()
 
+# ── Market data cache (computed once, reused for 30 min) ──────────
+_market_cache = {}
+_market_cache_time = 0
+MARKET_CACHE_TTL = 1800  # 30 minutes
+
+def get_cached_market_data(is_india=False):
+    global _market_cache, _market_cache_time
+    import time
+    now = time.time()
+    cache_key = "india" if is_india else "us"
+    
+    if cache_key in _market_cache and (now - _market_cache_time) < MARKET_CACHE_TTL:
+        return _market_cache[cache_key]
+    
+    result = {"breadth_pct": 50, "breadth_bull": False, "breadth_bear": False,
+              "breadth_mixed": True, "mkt_stage2": True, "mkt_stage4": False,
+              "mkt_return": 0, "rates_falling": False, "rates_rising": False}
+    
+    # Breadth
+    try:
+        breadth_symbols = [
+            "AAPL","MSFT","GOOGL","NVDA","META","AMZN","TSLA","AMD","JPM","V",
+            "UNH","JNJ","WMT","XOM","BAC","GS","HD","MCD","KO","PG",
+        ] if not is_india else [
+            "RELIANCE.NS","TCS.NS","HDFCBANK.NS","INFY.NS","ICICIBANK.NS",
+            "SBIN.NS","WIPRO.NS","HCLTECH.NS","AXISBANK.NS","LT.NS",
+            "MARUTI.NS","BAJFINANCE.NS","TITAN.NS","ASIANPAINT.NS","ONGC.NS",
+            "NTPC.NS","SUNPHARMA.NS","DRREDDY.NS","CIPLA.NS","TATASTEEL.NS",
+        ]
+        import yfinance as yf
+        above = 0
+        for bsym in breadth_symbols:
+            try:
+                time.sleep(0.2)
+                bdf = yf.download(bsym, period="3mo", progress=False, auto_adjust=True)
+                if isinstance(bdf.columns, pd.MultiIndex):
+                    bdf.columns = bdf.columns.get_level_values(0)
+                if not bdf.empty:
+                    bma50 = float(bdf["Close"].rolling(50).mean().iloc[-1])
+                    bprice = float(bdf["Close"].iloc[-1])
+                    if bprice > bma50:
+                        above += 1
+            except: continue
+        pct = (above / len(breadth_symbols)) * 100
+        result["breadth_pct"]   = round(pct, 1)
+        result["breadth_bull"]  = pct > 70
+        result["breadth_bear"]  = pct < 30
+        result["breadth_mixed"] = 30 <= pct <= 70
+    except: pass
+
+    # Market regime
+    try:
+        mkt_sym = "^NSEI" if is_india else "^GSPC"
+        time.sleep(0.3)
+        mdf = yf.download(mkt_sym, period="6mo", progress=False, auto_adjust=True)
+        if isinstance(mdf.columns, pd.MultiIndex):
+            mdf.columns = mdf.columns.get_level_values(0)
+        if not mdf.empty:
+            mp = float(mdf["Close"].iloc[-1])
+            m50 = float(mdf["Close"].rolling(50).mean().iloc[-1])
+            m200 = float(mdf["Close"].rolling(200).mean().iloc[-1])
+            result["mkt_stage2"] = mp > m50 > m200
+            result["mkt_stage4"] = mp < m50 < m200
+            result["mkt_return"] = round((mp - float(mdf["Close"].iloc[0])) / float(mdf["Close"].iloc[0]) * 100, 1)
+    except: pass
+
+    # Rates
+    try:
+        time.sleep(0.3)
+        tnx = yf.download("^TNX", period="3mo", progress=False)
+        if isinstance(tnx.columns, pd.MultiIndex):
+            tnx.columns = tnx.columns.get_level_values(0)
+        if not tnx.empty:
+            result["rates_falling"] = float(tnx["Close"].iloc[-1]) < float(tnx["Close"].iloc[0])
+            result["rates_rising"]  = float(tnx["Close"].iloc[-1]) > float(tnx["Close"].iloc[0]) * 1.05
+    except: pass
+
+    _market_cache[cache_key] = result
+    _market_cache_time = now
+    return result
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -1089,6 +1170,18 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
 
     liquid = vol_ratio >= 0.5
 
+    is_india = ".NS" in symbol
+    mkt_data = get_cached_market_data(is_india)
+    breadth_pct   = mkt_data["breadth_pct"]
+    breadth_bull  = mkt_data["breadth_bull"]
+    breadth_bear  = mkt_data["breadth_bear"]
+    breadth_mixed = mkt_data["breadth_mixed"]
+    mkt_stage2    = mkt_data["mkt_stage2"]
+    mkt_stage4    = mkt_data["mkt_stage4"]
+    mkt_return    = mkt_data["mkt_return"]
+    rates_falling = mkt_data["rates_falling"]
+    rates_rising  = mkt_data["rates_rising"]
+
     # ===================================================================
     # ===== FIX 1: MARKET CONTEXT NOW COMPUTED HERE (BEFORE ENGINE) =====
     # ===================================================================
@@ -1153,37 +1246,6 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
     except:
         rates_falling = False; rates_rising = False
 
-    # ── Zweig Market Breadth ──────────────────────────────────────────
-    try:
-        breadth_symbols = [
-            "AAPL","MSFT","GOOGL","NVDA","META","AMZN","TSLA","AMD","JPM","V",
-            "UNH","JNJ","WMT","XOM","BAC","GS","HD","MCD","KO","PG",
-        ] if ".NS" not in symbol else [
-            "RELIANCE.NS","TCS.NS","HDFCBANK.NS","INFY.NS","ICICIBANK.NS",
-            "SBIN.NS","WIPRO.NS","HCLTECH.NS","AXISBANK.NS","LT.NS",
-            "MARUTI.NS","BAJFINANCE.NS","TITAN.NS","ASIANPAINT.NS","ONGC.NS",
-            "NTPC.NS","SUNPHARMA.NS","DRREDDY.NS","CIPLA.NS","TATASTEEL.NS",
-        ]
-        above_ma50 = 0
-        for bsym in breadth_symbols:
-            try:
-                time.sleep(0.3)
-                bdf = yf.download(bsym, period="3mo", progress=False)
-                if not bdf.empty:
-                    if isinstance(bdf.columns, pd.MultiIndex):
-                        bdf.columns = bdf.columns.get_level_values(0)
-                    bma50 = float(bdf["Close"].rolling(50).mean().iloc[-1])
-                    bprice = float(bdf["Close"].iloc[-1])
-                    if bprice > bma50:
-                        above_ma50 += 1
-            except:
-                continue
-        breadth_pct      = (above_ma50 / len(breadth_symbols)) * 100
-        breadth_bull     = breadth_pct > 70
-        breadth_mixed    = 30 <= breadth_pct <= 70
-        breadth_bear     = breadth_pct < 30
-    except:
-        pass
 
     # ── Relative Strength vs Index ────────────────────────────────────
     try:
