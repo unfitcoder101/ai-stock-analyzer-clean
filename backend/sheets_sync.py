@@ -30,7 +30,7 @@ def run_morning_scan():
 # ── PREDICT ──────────────────────────────────────────────────────
 def run_predict(symbol):
     try:
-        res = requests.get(f"{BACKEND}/predict?symbol={symbol}", timeout=60)
+        res = requests.get(f"{BACKEND}/predict?symbol={symbol}&track=false", timeout=60)
         return res.json()
     except:
         return None
@@ -50,6 +50,7 @@ def filter_candidates(scan_data):
         if c.get("adx", 0) > 55: continue
         if c.get("rsi", 50) > 78: continue
         if c.get("score", 0) < 10: continue
+        if c.get("rsi", 50) == 0: continue   # corrupt row skip
         filtered.append(c)
     return filtered[:15]
 
