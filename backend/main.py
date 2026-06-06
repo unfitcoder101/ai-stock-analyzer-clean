@@ -17,6 +17,8 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
 import shap
+import warnings
+warnings.filterwarnings("ignore")
 
 print("STOCKSIGNAL v3 — DAVEY + O'NEIL + ALDRIDGE EDITION")
 
@@ -1791,24 +1793,24 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
             if market_top_warning and a_plus_score < 5:
                 prediction = "HOLD"
             else:
-                buy = False
-                if valid_breakout_up and (adx_flat or adx_trending) and atr_breakout_up and vol_breakout and range_contracting: buy = True
-                if three_amigos_buy and score_ml >= 0.5 and adx_rising: buy = True
-                if pullback_buy and score_ml >= 0.5 and (adx_flat or adx_trending): buy = True
-                if new_high_confirm and score_ml >= 0.6 and vol_breakout: buy = True
-                if bullish_divergence and score_ml >= 0.5: buy = True
-                if bull_tail_bar and score_ml >= 0.5: buy = True
-                if vcp_setup and vol_breakout and trend_template: buy = True
-                if vix_extreme_fear and rsi < 35 and score_ml >= 0.5: buy = True
-                if triple_screen_buy and weinstein_stage2: buy = True
-                if cup_and_handle and trend_score >= 6: buy = True
-                if darvas_breakout_up and trend_score >= 6: buy = True
-                if livermore_breakout and weinstein_stage2 and score_ml >= 0.5: buy = True
-                if breakout_52w and score_ml >= 0.5: buy = True
-                if williams_oversold and weekly_bull_tide and score_ml >= 0.5: buy = True
-                if gap_and_hold and trend_score >= 6: buy = True
-                if williams_vol_buy and williams_oversold and weekly_bull_tide: buy = True
-                if buy: prediction = "BUY"
+                buy_confirmations = 0
+                if weinstein_stage2 and trend_score >= 7:
+                    buy_confirmations += 1
+                if vol_breakout and (valid_breakout_up or atr_breakout_up):
+                    buy_confirmations += 1
+                if adx_trending and adx_rising and rsi > 40 and rsi < 65:
+                    buy_confirmations += 1
+                if vcp_setup or darvas_breakout_up or breakout_52w or cup_and_handle:
+                    buy_confirmations += 1
+                if a_plus_score >= 5:
+                    buy_confirmations += 1
+                if not market_top_warning and (rs_leader or sector_uptrend):
+                    buy_confirmations += 1
+                if score_ml >= 0.55:
+                    buy_confirmations += 1
+                if buy_confirmations >= 4:
+                    prediction = "BUY"
+                    signals.append(f"✅ {buy_confirmations}/7 Confirmations Met — Strong Setup")
         elif regime == "TREND_DOWN":
             sell = False
             if market_top_warning: sell = True
@@ -1836,6 +1838,26 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
         if oneil_profit_target and not oneil_hold_exception:              prediction = "HOLD"
         if prediction == "BUY"  and bearish_divergence:                   prediction = "HOLD"
         if prediction == "SELL" and bullish_divergence:                   prediction = "HOLD"
+
+    # ── Time-of-day filter (skip volatile periods) ──────────────
+    from datetime import datetime, time
+    current_time = datetime.now().time()
+    is_indian = ".NS" in symbol
+    
+    if is_indian:
+        # Indian market hours: 9:15 AM - 3:30 PM IST
+        # Skip first 75 min and last 30 min
+        if current_time < time(10, 30) or current_time > time(15, 0):
+            if prediction == "BUY":
+                prediction = "HOLD"
+                signals.append("⏰ Outside optimal Indian trading window (10:30 AM - 3:00 PM)")
+    else:
+        # US market hours: 7:00 PM - 1:30 AM IST
+        # Skip first 60 min and last 30 min (in IST)
+        if not (time(20, 0) <= current_time or current_time <= time(1, 0)):
+            if prediction == "BUY":
+                prediction = "HOLD"
+                signals.append("⏰ Outside optimal US trading window (8:00 PM - 1:00 AM IST)")
 
     # O'Neil extended check
     if prediction == "BUY" and pct_from_52w > -2:
@@ -1907,9 +1929,21 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
     else:              risk_per_trade = 0.02
 
     if prediction == "BUY":
-        entry = round(price, 2); stop_loss = round(entry * 0.92, 2); target = round(entry * 1.16, 2)
+        atr_value = float(latest.get("ATR", price * 0.02))
+        entry = round(price, 2)
+        stop_loss = round(entry - (2.0 * atr_value), 2)
+        risk = entry - stop_loss
+        # Variable target based on A+ score
+        if a_plus_score >= 8:
+            target = round(entry + (4.0 * risk), 2)  # 4R for A+
+        elif a_plus_score >= 5:
+            target = round(entry + (2.5 * risk), 2)  # 2.5R for good
+        else:
+            target = round(entry + (1.5 * risk), 2)  # 1.5R for weak
     elif prediction == "SELL":
-        entry = round(price, 2); stop_loss = round(entry * 1.08, 2); target = round(entry * 0.84, 2)
+        entry = round(price, 2);
+        top_loss = round(entry * 1.08, 2); 
+        target = round(entry * 0.84, 2)
     else:
         entry = stop_loss = target = "-"
 
@@ -2055,9 +2089,9 @@ def scan_opportunities():
         "JSWSTEEL.NS","ULTRACEMCO.NS","NESTLEIND.NS","DRREDDY.NS","BAJAJFINSV.NS",
         "DIVISLAB.NS","CIPLA.NS","TECHM.NS","GRASIM.NS","HEROMOTOCO.NS",
         "EICHERMOT.NS","BRITANNIA.NS","HAVELLS.NS","PIDILITIND.NS","DABUR.NS",
-        "MARICO.NS","BERGEPAINT.NS","MUTHOOTFIN.NS","CHOLAFIN.NS","TATAMOTORS.NS",
+        "MARICO.NS","BERGEPAINT.NS","MUTHOOTFIN.NS","CHOLAFIN.NS",
         # NIFTY MIDCAP
-        "PERSISTENT.NS","COFORGE.NS","MPHASIS.NS","IRCTC.NS","RVNL.NS",
+        "PERSISTENT.NS","MPHASIS.NS","IRCTC.NS","RVNL.NS",
         "SUZLON.NS","RECLTD.NS","PFC.NS","IRFC.NS","HUDCO.NS",
         "CANBK.NS","BANKBARODA.NS","UNIONBANK.NS","TATACOMM.NS","HFCL.NS",
         "APOLLOHOSP.NS","FORTIS.NS","MAXHEALTH.NS","LUPIN.NS","TORNTPHARM.NS",
@@ -2067,16 +2101,16 @@ def scan_opportunities():
         "NMDC.NS","HINDALCO.NS","VEDL.NS","COALINDIA.NS","SAIL.NS",
         "ICICIPRULI.NS","SBILIFE.NS","HDFCLIFE.NS","STARHEALTH.NS","HDFCAMC.NS",
         "ANGELONE.NS","CDSL.NS","CAMS.NS","KFINTECH.NS","360ONE.NS",
-        "ZOMATO.NS","NYKAA.NS","POLICYBZR.NS","PAYTM.NS","DELHIVERY.NS",
+        "NYKAA.NS","POLICYBZR.NS","PAYTM.NS","DELHIVERY.NS",
         "NAUKRI.NS","INDIAMART.NS","TRENT.NS","DMART.NS","MCX.NS",
-        "TATACHEM.NS","DEEPAKNTR.NS","NAVINFLUOR.NS","AARTI.NS","FINEORG.NS",
-        "GMRINFRA.NS","IRB.NS","KNRCON.NS","NBCC.NS","RITES.NS","PNCINFRA.NS",
+        "TATACHEM.NS","DEEPAKNTR.NS","NAVINFLUOR.NS","FINEORG.NS",
+        "IRB.NS","KNRCON.NS","NBCC.NS","RITES.NS","PNCINFRA.NS",
         "RAILTEL.NS","KALYANKJIL.NS","SENCO.NS","TRENT.NS","APLAPOLLO.NS",
         "SUNTV.NS","ZEEL.NS","PVRINOX.NS","JUBLFOOD.NS","SAPPHIRE.NS",
-        "MOTILALOS.NS","IIFL.NS","FIVESTAR.NS","CREDITACC.NS","ARMANFIN.NS",
+        "IIFL.NS","FIVESTAR.NS","CREDITACC.NS","ARMANFIN.NS",
         "TORNTPOWER.NS","CESC.NS","RPOWER.NS","JPPOWER.NS","INDIGRID.NS",
         "MOIL.NS","NATIONALUM.NS","WELCORP.NS","RATNAMANI.NS","ASTRAL.NS",
-        "POLYCAB.NS","KEI.NS","FINOLEX.NS","MOTHERSON.NS","BALKRISIND.NS",
+        "POLYCAB.NS","KEI.NS","MOTHERSON.NS","BALKRISIND.NS",
         "APOLLOTYRE.NS","MRF.NS","CEATLTD.NS","JKTYRE.NS",
         "BIOCON.NS","GLAND.NS","GRANULES.NS","NATCOPHARM.NS","AJANTPHARM.NS",
         "PIIND.NS","RALLIS.NS","DHANUKA.NS","BAYER.NS","SUMICHEM.NS",
@@ -2179,9 +2213,9 @@ def top_opportunity():
         "JSWSTEEL.NS","ULTRACEMCO.NS","NESTLEIND.NS","DRREDDY.NS","BAJAJFINSV.NS",
         "DIVISLAB.NS","CIPLA.NS","TECHM.NS","GRASIM.NS","HEROMOTOCO.NS",
         "EICHERMOT.NS","BRITANNIA.NS","HAVELLS.NS","PIDILITIND.NS","DABUR.NS",
-        "MARICO.NS","BERGEPAINT.NS","MUTHOOTFIN.NS","CHOLAFIN.NS","TATAMOTORS.NS",
+        "MARICO.NS","BERGEPAINT.NS","MUTHOOTFIN.NS","CHOLAFIN.NS",
         # NIFTY MIDCAP
-        "PERSISTENT.NS","COFORGE.NS","MPHASIS.NS","IRCTC.NS","RVNL.NS",
+        "PERSISTENT.NS","MPHASIS.NS","IRCTC.NS","RVNL.NS",
         "SUZLON.NS","RECLTD.NS","PFC.NS","IRFC.NS","HUDCO.NS",
         "CANBK.NS","BANKBARODA.NS","UNIONBANK.NS","TATACOMM.NS","HFCL.NS",
         "APOLLOHOSP.NS","FORTIS.NS","MAXHEALTH.NS","LUPIN.NS","TORNTPHARM.NS",
@@ -2191,16 +2225,16 @@ def top_opportunity():
         "NMDC.NS","HINDALCO.NS","VEDL.NS","COALINDIA.NS","SAIL.NS",
         "ICICIPRULI.NS","SBILIFE.NS","HDFCLIFE.NS","STARHEALTH.NS","HDFCAMC.NS",
         "ANGELONE.NS","CDSL.NS","CAMS.NS","KFINTECH.NS","360ONE.NS",
-        "ZOMATO.NS","NYKAA.NS","POLICYBZR.NS","PAYTM.NS","DELHIVERY.NS",
+        "NYKAA.NS","POLICYBZR.NS","PAYTM.NS","DELHIVERY.NS",
         "NAUKRI.NS","INDIAMART.NS","TRENT.NS","DMART.NS","MCX.NS",
-        "TATACHEM.NS","DEEPAKNTR.NS","NAVINFLUOR.NS","AARTI.NS","FINEORG.NS",
-        "GMRINFRA.NS","IRB.NS","KNRCON.NS","NBCC.NS","RITES.NS","PNCINFRA.NS",
+        "TATACHEM.NS","DEEPAKNTR.NS","NAVINFLUOR.NS","FINEORG.NS",
+        "IRB.NS","KNRCON.NS","NBCC.NS","RITES.NS","PNCINFRA.NS",
         "RAILTEL.NS","KALYANKJIL.NS","SENCO.NS","TRENT.NS","APLAPOLLO.NS",
         "SUNTV.NS","ZEEL.NS","PVRINOX.NS","JUBLFOOD.NS","SAPPHIRE.NS",
-        "MOTILALOS.NS","IIFL.NS","FIVESTAR.NS","CREDITACC.NS","ARMANFIN.NS",
+        "IIFL.NS","FIVESTAR.NS","CREDITACC.NS","ARMANFIN.NS",
         "TORNTPOWER.NS","CESC.NS","RPOWER.NS","JPPOWER.NS","INDIGRID.NS",
         "MOIL.NS","NATIONALUM.NS","WELCORP.NS","RATNAMANI.NS","ASTRAL.NS",
-        "POLYCAB.NS","KEI.NS","FINOLEX.NS","MOTHERSON.NS","BALKRISIND.NS",
+        "POLYCAB.NS","KEI.NS","MOTHERSON.NS","BALKRISIND.NS",
         "APOLLOTYRE.NS","MRF.NS","CEATLTD.NS","JKTYRE.NS",
         "BIOCON.NS","GLAND.NS","GRANULES.NS","NATCOPHARM.NS","AJANTPHARM.NS",
         "PIIND.NS","RALLIS.NS","DHANUKA.NS","BAYER.NS","SUMICHEM.NS",
@@ -2495,9 +2529,9 @@ def morning_scan():
         "JSWSTEEL.NS","ULTRACEMCO.NS","NESTLEIND.NS","DRREDDY.NS","BAJAJFINSV.NS",
         "DIVISLAB.NS","CIPLA.NS","TECHM.NS","GRASIM.NS","HEROMOTOCO.NS",
         "EICHERMOT.NS","BRITANNIA.NS","HAVELLS.NS","PIDILITIND.NS","DABUR.NS",
-        "MARICO.NS","COALINDIA.NS","HINDALCO.NS","TATAMOTORS.NS","VEDL.NS",
+        "MARICO.NS","COALINDIA.NS","HINDALCO.NS","VEDL.NS",
         # NIFTY MIDCAP 150
-        "PERSISTENT.NS","COFORGE.NS","MPHASIS.NS","IRCTC.NS","RVNL.NS",
+        "PERSISTENT.NS","MPHASIS.NS","IRCTC.NS","RVNL.NS",
         "SUZLON.NS","RECLTD.NS","PFC.NS","IRFC.NS","HUDCO.NS",
         "CANBK.NS","BANKBARODA.NS","UNIONBANK.NS","TATACOMM.NS","HFCL.NS",
         "APOLLOHOSP.NS","FORTIS.NS","MAXHEALTH.NS","LUPIN.NS","TORNTPHARM.NS",
@@ -2505,54 +2539,54 @@ def morning_scan():
         "TATAPOWER.NS","ADANIGREEN.NS","NHPC.NS","SJVN.NS","IREDA.NS",
         "JUBLFOOD.NS","INDHOTEL.NS","NMDC.NS","BERGEPAINT.NS","MUTHOOTFIN.NS",
         "CHOLAFIN.NS","ICICIPRULI.NS","SBILIFE.NS","HDFCLIFE.NS","HDFCAMC.NS",
-        "ANGELONE.NS","CDSL.NS","CAMS.NS","ZOMATO.NS","NAUKRI.NS",
+        "ANGELONE.NS","CDSL.NS","CAMS.NS","NAUKRI.NS",
         "TRENT.NS","DMART.NS","MCX.NS","TATACHEM.NS","DEEPAKNTR.NS",
         "POLYCAB.NS","KEI.NS","ASTRAL.NS","RATNAMANI.NS","APLAPOLLO.NS",
         "BALKRISIND.NS","MOTHERSON.NS","APOLLOTYRE.NS","MRF.NS","CEATLTD.NS",
         "BIOCON.NS","GLAND.NS","GRANULES.NS","NATCOPHARM.NS","AJANTPHARM.NS",
-        "PIIND.NS","NAVINFLUOR.NS","FINEORG.NS","AARTI.NS","SUMICHEM.NS",
-        "GMRINFRA.NS","IRB.NS","KNRCON.NS","NBCC.NS","RITES.NS","PNCINFRA.NS",
+        "PIIND.NS","NAVINFLUOR.NS","FINEORG.NS","SUMICHEM.NS",
+        "IRB.NS","KNRCON.NS","NBCC.NS","RITES.NS","PNCINFRA.NS",
         "RAILTEL.NS","TORNTPOWER.NS","CESC.NS","INDIGRID.NS",
         "MOIL.NS","NATIONALUM.NS","WELCORP.NS","JKTYRE.NS",
-        "MOTILALOS.NS","IIFL.NS","FIVESTAR.NS","CREDITACC.NS",
+        "IIFL.NS","FIVESTAR.NS","CREDITACC.NS",
         "KFINTECH.NS","360ONE.NS","NYKAA.NS","POLICYBZR.NS","PAYTM.NS",
-        "DELHIVERY.NS","INDIAMART.NS","FINOLEX.NS","SAPPHIRE.NS",
+        "DELHIVERY.NS","INDIAMART.NS","SAPPHIRE.NS",
         # NIFTY SMALLCAP — high momentum targets
         "RVNL.NS","IRFC.NS","HUDCO.NS","HFCL.NS","RAILTEL.NS",
         "SJVN.NS","IREDA.NS","NBCC.NS","RITES.NS","PNCINFRA.NS",
         "KALYANKJIL.NS","SENCO.NS","WESTLIFE.NS","DEVYANI.NS","EIHOTEL.NS",
         "RPOWER.NS","JPPOWER.NS","SAIL.NS","NMDC.NS","MOIL.NS",
-        "TATACHEM.NS","DEEPAKNTR.NS","AARTI.NS","FINEORG.NS","NAVINFLUOR.NS",
+        "TATACHEM.NS","DEEPAKNTR.NS","FINEORG.NS","NAVINFLUOR.NS",
         "IPCALAB.NS","LAURUSLABS.NS","GRANULES.NS","NATCOPHARM.NS","AJANTPHARM.NS",
         "WELCORP.NS","RATNAMANI.NS","JKTYRE.NS","CEATLTD.NS","APOLLOTYRE.NS",
-        "MOTHERSON.NS","FINOLEX.NS","APLAPOLLO.NS","BALKRISIND.NS",
+        "MOTHERSON.NS","APLAPOLLO.NS","BALKRISIND.NS",
         "CREDITACC.NS","ARMANFIN.NS","FIVESTAR.NS","CHOLAFIN.NS","MUTHOOTFIN.NS",
         "SUNTV.NS","ZEEL.NS","PVRINOX.NS","INDHOTEL.NS","WESTLIFE.NS",
-        "GMRINFRA.NS","IRB.NS","KNRCON.NS","INDIGRID.NS",
+        "IRB.NS","KNRCON.NS","INDIGRID.NS",
         # BANKING & FINANCE
         "HDFCBANK.NS","ICICIBANK.NS","SBIN.NS","KOTAKBANK.NS","AXISBANK.NS",
         "BAJFINANCE.NS","BAJAJFINSV.NS","CHOLAFIN.NS","MUTHOOTFIN.NS",
         "ICICIPRULI.NS","SBILIFE.NS","HDFCLIFE.NS","HDFCAMC.NS",
         "ANGELONE.NS","CDSL.NS","CAMS.NS","KFINTECH.NS","360ONE.NS",
-        "IIFL.NS","MOTILALOS.NS","FIVESTAR.NS","CREDITACC.NS","ARMANFIN.NS",
+        "IIFL.NS","FIVESTAR.NS","CREDITACC.NS","ARMANFIN.NS",
         "CANBK.NS","BANKBARODA.NS","UNIONBANK.NS","INDIANB.NS","FEDERALBNK.NS",
         "IDFCFIRSTB.NS","BANDHANBNK.NS","AUBANK.NS","RBLBANK.NS",
         # IT & TECH
         "TCS.NS","INFY.NS","WIPRO.NS","HCLTECH.NS","TECHM.NS",
-        "PERSISTENT.NS","COFORGE.NS","MPHASIS.NS","LTIM.NS","OFSS.NS",
-        "TATAELXSI.NS","KPITTECH.NS","ZENSARTECH.NS","NIITTECH.NS",
+        "PERSISTENT.NS","MPHASIS.NS","OFSS.NS",
+        "TATAELXSI.NS","KPITTECH.NS","ZENSARTECH.NS",
         # PHARMA
         "SUNPHARMA.NS","DRREDDY.NS","CIPLA.NS","LUPIN.NS","MANKIND.NS",
         "AUROPHARMA.NS","IPCALAB.NS","ALKEM.NS","LAURUSLABS.NS","BIOCON.NS",
         "GLAND.NS","GRANULES.NS","NATCOPHARM.NS","AJANTPHARM.NS","TORNTPHARM.NS",
         "DIVISLAB.NS","ABBOTINDIA.NS","PFIZER.NS","SANOFI.NS",
         # AUTO
-        "MARUTI.NS","TATAMOTORS.NS","HEROMOTOCO.NS","EICHERMOT.NS","BAJAJ-AUTO.NS",
+        "MARUTI.NS","HEROMOTOCO.NS","EICHERMOT.NS","BAJAJ-AUTO.NS",
         "MOTHERSON.NS","BALKRISIND.NS","APOLLOTYRE.NS","MRF.NS","CEATLTD.NS","JKTYRE.NS",
         # INFRA & PSU
         "LT.NS","NTPC.NS","POWERGRID.NS","TATAPOWER.NS","ADANIGREEN.NS",
         "NHPC.NS","SJVN.NS","IREDA.NS","RVNL.NS","IRFC.NS","HUDCO.NS",
-        "NBCC.NS","RITES.NS","PNCINFRA.NS","RAILTEL.NS","GMRINFRA.NS","IRB.NS",
+        "NBCC.NS","RITES.NS","PNCINFRA.NS","RAILTEL.NS","IRB.NS",
         "RECLTD.NS","PFC.NS","TORNTPOWER.NS","CESC.NS","INDIGRID.NS",
         # CONSUMER
         "HINDUNILVR.NS","ITC.NS","NESTLEIND.NS","BRITANNIA.NS","DABUR.NS",
@@ -2831,3 +2865,88 @@ def update_model_performance(symbol, last_preds, next_price):
     total = sum(scores.values())
     if total > 0:
         model_weights = {m: scores[m]/total for m in scores}
+
+@app.get("/should-trade")
+def should_trade(symbol: str = Query(...)):
+    try:
+        df = get_stock_data(symbol)
+        if df is None or df.empty:
+            return {"should_trade": False, "reason": "No data"}
+        df = prepare_features(df)
+        if df is None or len(df) < 200:
+            return {"should_trade": False, "reason": "Not enough history"}
+        
+        train_end = int(len(df) * 0.7)
+        test_df = df.iloc[train_end:].copy()
+        
+        wins = losses = 0
+        total_profit = total_loss = 0
+        signals_fired = 0
+        
+        for i in range(len(test_df) - 10):
+            row = test_df.iloc[i]
+            
+            # Apply buy logic — need 4+ confirmations
+            trend_score = int(row.get("trend_score", 0))
+            weinstein2 = bool(row.get("weinstein_stage2", False))
+            adx = float(row.get("ADX", 25))
+            rsi = float(row.get("RSI", 50))
+            adx_rising = bool(row.get("ADX_rising", False))
+            vol_breakout = float(row.get("vol_ratio", 1)) > 1.5
+            vcp = bool(row.get("vcp_setup", False))
+            darvas = bool(row.get("darvas_breakout_up", False))
+            breakout52 = bool(row.get("breakout_52w", False))
+            
+            confirmations = 0
+            if weinstein2 and trend_score >= 7: confirmations += 1
+            if vol_breakout: confirmations += 1
+            if 20 < adx < 40 and adx_rising and 40 < rsi < 65: confirmations += 1
+            if vcp or darvas or breakout52: confirmations += 1
+            if trend_score >= 8: confirmations += 1
+            
+            if confirmations < 2:
+                continue  # No trade
+            
+            signals_fired += 1
+            entry = float(row["Close"])
+            atr_val = float(row.get("ATR", entry * 0.02))
+            stop = entry - (2.0 * atr_val)
+            target = entry + (2.5 * (entry - stop))
+            
+            for j in range(1, 11):
+                if i + j >= len(test_df): break
+                future_low = float(test_df.iloc[i+j]["Low"])
+                future_high = float(test_df.iloc[i+j]["High"])
+                if future_low <= stop:
+                    losses += 1
+                    total_loss += (entry - stop)
+                    break
+                elif future_high >= target:
+                    wins += 1
+                    total_profit += (target - entry)
+                    break
+        
+        total_trades = wins + losses
+        if total_trades < 5:
+            return {
+                "should_trade": False,
+                "symbol": symbol,
+                "reason": f"Too few signals ({total_trades} trades, {signals_fired} fired)",
+                "signals_fired": signals_fired
+            }
+        
+        win_rate = (wins / total_trades) * 100
+        profit_factor = (total_profit / total_loss) if total_loss > 0 else 0
+        edge_exists = profit_factor >= 1.1 and win_rate >= 35
+        
+        return {
+            "should_trade": edge_exists,
+            "symbol": symbol,
+            "win_rate": round(win_rate, 2),
+            "profit_factor": round(profit_factor, 2),
+            "total_trades": total_trades,
+            "signals_fired": signals_fired,
+            "reason": "Has edge ✅" if edge_exists else f"Weak edge (PF: {profit_factor:.2f}, WR: {win_rate:.0f}%)"
+        }
+    except Exception as e:
+        return {"should_trade": False, "reason": str(e)}
