@@ -70,6 +70,24 @@ def calc_trade_plan(p, c):
 
     return entry, stop, target, rr, shares, capital
 
+def build_attribution_snapshot(p, c, regime_label, sector_rank):
+    """Capture all conditions at trade entry for later analysis."""
+    davey = p.get("davey_signals", {})
+    return {
+        "confidence":     p.get("confidence", 0),
+        "a_plus_score":   p.get("a_plus_score", 0),
+        "regime":         regime_label,          # from Phase 2; pass "UNKNOWN" for now
+        "sector_rank":    sector_rank,           # from Phase 2; pass "UNKNOWN" for now
+        "adx":            davey.get("adx", 0),
+        "rsi":            davey.get("rsi", 0),
+        "weinstein":      davey.get("weinstein_stage", 0),
+        "trend_score":    davey.get("trend_score_num", 0),
+        "breadth_pct":    davey.get("breadth_pct", 0),
+        "market_top":     davey.get("market_top_warning", False),
+        "signal_type":    c.get("setup_type", "unknown"),
+        "entry_atr":      p.get("market_structure", {}).get("atr", 0),
+    }
+
 # ── SETUP TYPE ───────────────────────────────────────────────────
 def get_setup(c, p):
     davey = p.get("davey_signals", {})
@@ -190,20 +208,71 @@ def update_daily_scan(sheet, scan_data, candidates, predict_results):
 def setup_trade_log(sheet):
     print("📝 Setting up Trade Log tab...")
     ws = sheet.worksheet("Trade Log")
-    existing = ws.get_all_values()
-    if not existing or len(existing) == 0 or len(existing[0]) == 0 or existing[0][0] != "Date Entered":
-        headers = [
-            "Date Entered","Symbol","Entry Price","Stop Loss","Target",
-            "Shares","Capital Used","Setup Type","Confidence","A+ Score",
-            "WHY I TOOK THIS","WHY I ALMOST SKIPPED",
-            "Market Condition","Nifty/SPX Direction",
-            "Date Exited","Exit Price","Exit Reason",
-            "P&L ₹","P&L %","Result"
-        ]
-        ws.update("A1", [headers])
-        print("   ✅ Trade Log headers created")
-    else:
-        print("   ✅ Trade Log already has data")
+    headers = [
+        "Date Entered","Symbol","Entry Price","Stop Loss","Target",
+        "Shares","Capital Used","Setup Type","Confidence","A+ Score",
+        "Regime","Sector Rank","ADX","RSI","Weinstein","Trend Score",
+        "Breadth %","Market Top Warn","Entry ATR",
+        "Date Exited","Exit Price","Exit Reason","Risk (1R) ₹",
+        "P&L ₹","R-Multiple","Result"
+    ]
+    ws.update(values=[headers], range_name="A1")
+    print("   ✅ Trade Log headers force-written")
+
+def compute_r_multiple(entry, stop, exit_price, shares):
+    """R-multiple = profit in units of initial risk."""
+    risk_per_share = entry - stop          # always positive for a long
+    if risk_per_share <= 0:
+        return 0, 0
+    one_R_rupees = risk_per_share * shares  # what you risked
+    pnl = (exit_price - entry) * shares     # what you made/lost
+    r_multiple = pnl / one_R_rupees
+    return round(r_multiple, 2), round(one_R_rupees, 2)
+
+def run_attribution_analysis(sheet):
+    """Group closed trades by condition, report expectancy per bucket."""
+    ws = sheet.worksheet("Trade Log")
+    rows = ws.get_all_records()  # list of dicts keyed by header
+
+    closed = [r for r in rows if r.get("R-Multiple") not in ("", None)]
+    if len(closed) < 10:
+        print(f"⚠️  Only {len(closed)} closed trades — need 30+ for signal. Keep logging.")
+        return
+
+    def expectancy(trades):
+        rs = [float(t["R-Multiple"]) for t in trades]
+        if not rs: return None
+        avg = sum(rs) / len(rs)
+        wins = [r for r in rs if r > 0]
+        win_rate = len(wins) / len(rs) * 100
+        return round(avg, 2), round(win_rate, 1), len(rs)
+
+    print("\n=== ATTRIBUTION ANALYSIS ===")
+    print(f"Overall: {expectancy(closed)}  (avg_R, win_rate%, n)\n")
+
+    # Bucket by each dimension
+    for dim in ["Regime", "Sector Rank", "Setup Type", "Weinstein"]:
+        print(f"--- by {dim} ---")
+        buckets = {}
+        for t in closed:
+            key = t.get(dim, "unknown")
+            buckets.setdefault(key, []).append(t)
+        for key, trades in sorted(buckets.items()):
+            e = expectancy(trades)
+            if e: print(f"  {key:20} avg_R={e[0]:+.2f}  win={e[1]:.0f}%  n={e[2]}")
+        print()
+
+    # ADX bucket (numeric → bins)
+    print("--- by ADX range ---")
+    adx_bins = {"low(<20)": [], "trend(20-40)": [], "high(>40)": []}
+    for t in closed:
+        adx = float(t.get("ADX", 0))
+        if adx < 20: adx_bins["low(<20)"].append(t)
+        elif adx <= 40: adx_bins["trend(20-40)"].append(t)
+        else: adx_bins["high(>40)"].append(t)
+    for key, trades in adx_bins.items():
+        e = expectancy(trades)
+        if e: print(f"  {key:20} avg_R={e[0]:+.2f}  win={e[1]:.0f}%  n={e[2]}")
 
 # ── TAB 3: PERFORMANCE ───────────────────────────────────────────
 def setup_performance(sheet):
@@ -215,16 +284,16 @@ def setup_performance(sheet):
     ws.update("A4", [["Metric", "Value", "Target", "Status"]])
     ws.update("A5", [
         ["Total Trades",       "=COUNTA('Trade Log'!A2:A1000)",          "",       ""],
-        ["Winning Trades",     "=COUNTIF('Trade Log'!T2:T1000,\"WIN\")",  "",       ""],
-        ["Losing Trades",      "=COUNTIF('Trade Log'!T2:T1000,\"LOSS\")", "",       ""],
+        ["Winning Trades",     "=COUNTIF('Trade Log'!Z2:Z1000,\"WIN\")",  "",       ""],
+        ["Losing Trades",      "=COUNTIF('Trade Log'!Z2:Z1000,\"LOSS\")", "",       ""],
         ["Win Rate %",         "=IFERROR(B6/B5*100,0)&\"%\"",             ">55%",   "=IF(B6/B5*100>55,\"✅ GOOD\",\"❌ IMPROVE\")"],
-        ["Total P&L ₹",        "=SUM('Trade Log'!R2:R1000)",              ">0",     "=IF(B9>0,\"✅ PROFIT\",\"❌ LOSS\")"],
-        ["Average Win ₹",      "=IFERROR(AVERAGEIF('Trade Log'!T2:T1000,\"WIN\",'Trade Log'!R2:R1000),0)", "", ""],
-        ["Average Loss ₹",     "=IFERROR(AVERAGEIF('Trade Log'!T2:T1000,\"LOSS\",'Trade Log'!R2:R1000),0)", "", ""],
+        ["Total P&L ₹",        "=SUM('Trade Log'!X2:X1000)",              ">0",     "=IF(B9>0,\"✅ PROFIT\",\"❌ LOSS\")"],
+        ["Average Win ₹",      "=IFERROR(AVERAGEIF('Trade Log'!Z2:Z1000,\"WIN\",'Trade Log'!X2:X1000),0)", "", ""],
+        ["Average Loss ₹",     "=IFERROR(AVERAGEIF('Trade Log'!Z2:Z1000,\"LOSS\",'Trade Log'!X2:X1000),0)", "", ""],
         ["Profit Factor",      "=IFERROR(ABS(B10/B11),0)",                ">1.5",   "=IF(B12>1.5,\"✅ GOOD\",\"❌ IMPROVE\")"],
-        ["Best Trade ₹",       "=IFERROR(MAX('Trade Log'!R2:R1000),0)",   "",       ""],
-        ["Worst Trade ₹",      "=IFERROR(MIN('Trade Log'!R2:R1000),0)",   "",       ""],
-        ["Avg Hold Days",      "=IFERROR(AVERAGE('Trade Log'!Q2:Q1000),0)","5-15 days",""],
+        ["Avg R-Multiple",     "=IFERROR(AVERAGE('Trade Log'!Y2:Y1000),0)",">0.3",  "=IF(AVERAGE('Trade Log'!Y2:Y1000)>0.3,\"✅ EDGE\",\"❌ NO EDGE\")"],
+        ["Best Trade ₹",       "=IFERROR(MAX('Trade Log'!X2:X1000),0)",   "",       ""],
+        ["Worst Trade ₹",      "=IFERROR(MIN('Trade Log'!X2:X1000),0)",   "",       ""],
         ["Capital Deployed ₹", "=SUM('Trade Log'!G2:G1000)",              "",       ""],
         ["Return %",           "=IFERROR(B9/100000*100,0)&\"%\"",         "",       ""],
     ])
