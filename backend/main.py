@@ -2130,7 +2130,7 @@ def scan_opportunities():
         "BIIB","GILD","BMY","PFE","DXCM","SYK","MDT","BSX",
         # US CONSUMER
         "WMT","TGT","COST","HD","LOW","MCD","SBUX","NKE","LULU","TJX",
-        "ROSS","KO","PEP","PG","MDLZ","HSY","GIS","DG","DLTR",
+        "KO","PEP","PG","MDLZ","HSY","GIS","DG","DLTR",
         # US ENERGY + INDUSTRIAL
         "XOM","CVX","COP","SLB","HAL","BA","CAT","DE","GE","HON","MMM","LMT","RTX",
         # GLOBAL
@@ -2254,7 +2254,7 @@ def top_opportunity():
         "BIIB","GILD","BMY","PFE","DXCM","SYK","MDT","BSX",
         # US CONSUMER
         "WMT","TGT","COST","HD","LOW","MCD","SBUX","NKE","LULU","TJX",
-        "ROSS","KO","PEP","PG","MDLZ","HSY","GIS","DG","DLTR",
+        "KO","PEP","PG","MDLZ","HSY","GIS","DG","DLTR",
         # US ENERGY + INDUSTRIAL
         "XOM","CVX","COP","SLB","HAL","BA","CAT","DE","GE","HON","MMM","LMT","RTX",
         # GLOBAL
@@ -2602,24 +2602,24 @@ def morning_scan():
         "ORCL","NOW","ADBE","CRM","INTU","WDAY","TEAM","HUBS","SNOW","DELL",
         # US CLOUD + CYBER
         "PLTR","CRWD","NET","ZS","DDOG","MDB","GTLB","OKTA","ESTC","DOCN",
-        "PANW","FTNT","S","CYBR","TENB","RPM",
+        "PANW","FTNT","S","TENB","RPM",
         # US CONSUMER TECH
         "NFLX","SPOT","RBLX","COIN","HOOD","SOFI","UBER","DASH","ABNB","BKNG",
         "EXPE","LYFT","AFRM","UPST","ETSY","PINS","SNAP","RDDT",
         # US FINANCE
         "JPM","GS","MS","BAC","WFC","C","BLK","SCHW","AXP","V","MA","PYPL",
-        "COIN","SQ","HOOD","SOFI","NU","AFRM",
+        "COIN","HOOD","SOFI","NU","AFRM",
         # US HEALTHCARE + BIOTECH
         "LLY","UNH","JNJ","ABBV","MRK","AMGN","VRTX","ISRG","REGN","MRNA",
         "BIIB","GILD","BMY","PFE","DXCM","SYK","MDT","BSX","ILMN","ALGN",
-        "INCY","SGEN","EXEL","NKTR","RARE",
+        "INCY","EXEL","NKTR","RARE",
         # US CONSUMER
         "WMT","TGT","COST","HD","LOW","MCD","SBUX","NKE","LULU","TJX",
-        "ROSS","KO","PEP","PG","MDLZ","HSY","GIS","DG","DLTR","ULTA",
-        "ROST","BURL","GPS","ANF","AEO",
+        "KO","PEP","PG","MDLZ","HSY","GIS","DG","DLTR","ULTA",
+        "ROST","BURL","ANF","AEO",
         # US ENERGY
-        "XOM","CVX","COP","SLB","HAL","EOG","PXD","MPC","VLO","PSX",
-        "OXY","DVN","FANG","APA","HES",
+        "XOM","CVX","COP","SLB","HAL","EOG","MPC","VLO","PSX",
+        "OXY","DVN","FANG","APA",
         # US INDUSTRIAL + DEFENCE
         "BA","CAT","DE","GE","HON","MMM","LMT","RTX","NOC","GD",
         "ITW","EMR","ROK","PH","CMI","TDG","HWM","TXT",
@@ -2629,7 +2629,7 @@ def morning_scan():
         # US REAL ESTATE + REIT
         "AMT","PLD","CCI","EQIX","DLR","O","WELL","VTR","SPG","PSA",
         # US EV + CLEAN ENERGY
-        "TSLA","RIVN","LCID","NIO","XPEV","LI","FSR","CHPT","BLNK","EVGO",
+        "TSLA","RIVN","LCID","NIO","XPEV","LI","CHPT","BLNK","EVGO",
         "ENPH","SEDG","RUN","FSLR","ARRY","SPWR",
         # GLOBAL ADR
         "TSM","ASML","NVO","BABA","JD","PDD","SONY","TM","SAP",
