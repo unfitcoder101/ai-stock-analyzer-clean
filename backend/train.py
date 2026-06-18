@@ -255,10 +255,7 @@ def main():
         min_vals[i] = np.min(close_vals[i+1:i+11])
     df_all["future_max"] = max_vals
     df_all["future_min"] = min_vals
-    df_all["target"] = (
-        (df_all["future_max"] >= df_all["Close"] * 1.05) &
-        (df_all["future_min"]  > df_all["Close"] * 0.97)
-    ).astype(int)
+    df_all["target"] = (df_all["future_max"] >= df_all["Close"] * 1.05).astype(int)
 
     df_all.dropna(subset=["target","future_max","future_min"] + FEATURE_COLS, inplace=True)
 
@@ -279,22 +276,26 @@ def main():
 
     dt_model = DecisionTreeClassifier(
         max_depth=6, min_samples_split=50,
-        min_samples_leaf=20, random_state=42
+        min_samples_leaf=20, random_state=42,
+        class_weight="balanced"
     )
     rf_model = RandomForestClassifier(
         n_estimators=200, max_depth=8,
         min_samples_split=30, min_samples_leaf=10,
-        random_state=42, n_jobs=-1
+        random_state=42, n_jobs=-1,
+        class_weight="balanced"
     )
     lr_model = LogisticRegression(
-        max_iter=2000, C=0.5, random_state=42, n_jobs=-1
+        max_iter=2000, C=0.5, random_state=42, n_jobs=-1,
+        class_weight="balanced"
     )
     xgb_model = XGBClassifier(
         n_estimators=300, max_depth=6,
         learning_rate=0.05, subsample=0.8,
         colsample_bytree=0.8, min_child_weight=10,
         eval_metric="logloss", random_state=42,
-        verbosity=0, n_jobs=-1
+        verbosity=0, n_jobs=-1,
+        scale_pos_weight=2.77
     )
     gb_model = GradientBoostingClassifier(
         n_estimators=200, max_depth=4,
@@ -311,9 +312,13 @@ def main():
     }
 
     results = {}
+    sample_weights = np.where(y_train == 1, 2.77, 1.0)
     for name, model in models.items():
         print(f"  Training {name}...", end=" ", flush=True)
-        model.fit(X_train, y_train)
+        if name == "Gradient Boosting":
+            model.fit(X_train, y_train, sample_weight=sample_weights)
+        else:
+            model.fit(X_train, y_train)
         val_acc = accuracy_score(y_val, model.predict(X_val))
         results[name] = val_acc
         print(f"val accuracy: {val_acc*100:.2f}%")

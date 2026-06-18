@@ -1790,7 +1790,7 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
         prediction = "HOLD"
     else:
         if regime == "TREND_UP":
-            if market_top_warning and a_plus_score < 5:
+            if market_top_warning and a_plus_score < 7:
                 prediction = "HOLD"
             else:
                 buy_confirmations = 0
