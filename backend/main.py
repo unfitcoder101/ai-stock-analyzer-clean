@@ -4,18 +4,18 @@ import random
 import pandas as pd
 import requests
 import csv
-import os
+import os                     
 import yfinance as yf
 from datetime import datetime, timedelta
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 from data import get_stock_data, get_stock_info
-from ai import analyze_stock_ai
+from ai import analyze_stock_ai                  
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
-from xgboost import XGBClassifier
+from xgboost import XGBClassifier                  
 import shap
 import warnings
 warnings.filterwarnings("ignore")
@@ -30,31 +30,31 @@ model_performance = {"dt": [], "rf": [], "lr": [], "xgb": []}
 last_trade_time = None
 paper_trades = []; paper_balance = 100000; open_positions = []
 position_tracker = {}
-# Cache fundamentals — prevents yfinance rate limiting
+# Cache fundamentals — prevents yfinance rate limiting                      
 _fundamental_cache = {}
 _cache_timestamp   = {}
 CACHE_TTL          = 3600  # 1 hour
 
-app = FastAPI()
+app = FastAPI()                     
 
 # ── Market data cache (computed once, reused for 30 min) ──────────
 _market_cache = {}
 _market_cache_time = 0
 MARKET_CACHE_TTL = 1800  # 30 minutes
 
-def get_cached_market_data(is_india=False):
+def get_cached_market_data(is_india=False):                        
     global _market_cache, _market_cache_time
-    import time
+    import time                    
     now = time.time()
-    cache_key = "india" if is_india else "us"
+    cache_key = "india" if is_india else "us"                    
     
     if cache_key in _market_cache and (now - _market_cache_time) < MARKET_CACHE_TTL:
         return _market_cache[cache_key]
-    
+                              
     result = {"breadth_pct": 50, "breadth_bull": False, "breadth_bear": False,
               "breadth_mixed": True, "mkt_stage2": True, "mkt_stage4": False,
               "mkt_return": 0, "rates_falling": False, "rates_rising": False}
-    
+                              
     # Breadth
     try:
         breadth_symbols = [
