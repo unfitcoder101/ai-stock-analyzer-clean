@@ -350,3 +350,9 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# TODO (Milestone 1 — Research Upgrade):
+# Current target uses future_max over calendar days — too optimistic.
+# Fix: switch to 10-trading-day forward close return >= 2%
+# Ref: Gu, Kelly, Xiu (2020) "Empirical Asset Pricing via Machine Learning"
+# df["target"] = (df["Close"].shift(-10) / df["Close"] - 1 >= 0.02).astype(int)
