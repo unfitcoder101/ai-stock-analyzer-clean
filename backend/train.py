@@ -245,19 +245,14 @@ def main():
     df_all = pd.concat(all_data, ignore_index=True)
     df_all["Close"] = df_all["Close"].astype(float)
 
-    # Realistic swing label
-    close_vals = df_all["Close"].values
-    n          = len(close_vals)
-    max_vals   = np.full(n, np.nan)
-    min_vals   = np.full(n, np.nan)
-    for i in range(n - 10):
-        max_vals[i] = np.max(close_vals[i+1:i+11])
-        min_vals[i] = np.min(close_vals[i+1:i+11])
-    df_all["future_max"] = max_vals
-    df_all["future_min"] = min_vals
-    df_all["target"] = (df_all["future_max"] >= df_all["Close"] * 1.05).astype(int)
+    # Fixed-horizon forward close return (research-grade target)
+    # Ref: Gu, Kelly, Xiu (2020) Empirical Asset Pricing via Machine Learning
+    HORIZON = 10  # trading days
+    THRESHOLD = 0.02  # 2% forward close return
+    df_all["fwd_return"] = df_all["Close"].shift(-HORIZON) / df_all["Close"] - 1
+    df_all["target"] = (df_all["fwd_return"] >= THRESHOLD).astype(int)
 
-    df_all.dropna(subset=["target","future_max","future_min"] + FEATURE_COLS, inplace=True)
+    df_all.dropna(subset=["target", "fwd_return"] + FEATURE_COLS, inplace=True)
 
     print(f"\nTotal training rows: {len(df_all):,}")
     print(f"Class balance: {df_all['target'].value_counts().to_dict()}")
