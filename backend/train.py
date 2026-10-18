@@ -63,7 +63,7 @@ FEATURE_COLS = [
 ]
 
 
-def prepare_features(df):
+def _prepare_features_raw(df):
     if df is None or df.empty or "Close" not in df.columns:
         return pd.DataFrame()
     df = df.copy()
@@ -194,6 +194,20 @@ def prepare_features(df):
     return df
 
 
+def prepare_features(df):
+    out = _prepare_features_raw(df)
+    if out is None or len(out) == 0:
+        return out
+    for w in (20, 50, 150, 200):
+        out[f"dist_MA{w}"] = out["Close"] / out[f"MA{w}"] - 1
+    out["ATR_pct"] = out["ATR"] / out["Close"]
+    return out
+
+
+_RATIO = {"MA20": "dist_MA20", "MA50": "dist_MA50", "MA150": "dist_MA150", "MA200": "dist_MA200", "ATR": "ATR_pct"}
+FEATURE_COLS = [_RATIO.get(c, c) for c in FEATURE_COLS]
+
+
 def fetch_data(symbol, period="10y"):
     import time, random
     time.sleep(random.uniform(0.2, 0.5))
@@ -248,7 +262,9 @@ def main():
     HORIZON = 10  # trading days
     THRESHOLD = 0.02  # 2% forward close return
     df_all["fwd_return"] = df_all.groupby("sym_id")["Close"].shift(-HORIZON) / df_all["Close"] - 1
-    df_all["target"] = (df_all["fwd_return"] >= THRESHOLD).astype(int)
+    # Label: stock finishes in the TOP 30% of all stocks that day (cancels market timing and plain volatility)
+    df_all["xs_rank"] = df_all.groupby("Date")["fwd_return"].rank(pct=True)
+    df_all["target"] = (df_all["xs_rank"] >= 0.70).astype(int)
 
     df_all.dropna(subset=["target", "fwd_return"] + FEATURE_COLS, inplace=True)
 
