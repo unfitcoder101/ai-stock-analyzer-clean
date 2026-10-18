@@ -176,15 +176,13 @@ def prepare_features(df):
         (df["vol_ratio"] > 1.5)
     ).astype(int)
 
-    # Livermore pivot
-    df["pivot_high"] = df["High"].where(
-        (df["High"] > df["High"].shift(1)) &
-        (df["High"] > df["High"].shift(2)) &
-        (df["High"] > df["High"].shift(-1)) &
-        (df["High"] > df["High"].shift(-2)),
-        np.nan
+    # Livermore pivot (causal: a pivot at day t-2 is confirmed on day t, no future data)
+    _h2 = df["High"].shift(2)
+    _is_pivot = (
+        (_h2 > df["High"].shift(3)) & (_h2 > df["High"].shift(4)) &
+        (_h2 > df["High"].shift(1)) & (_h2 > df["High"])
     )
-    df["pivot_high_filled"]  = df["pivot_high"].ffill()
+    df["pivot_high_filled"]  = _h2.where(_is_pivot).ffill()
     df["livermore_breakout"] = (df["Close"] > df["pivot_high_filled"].shift(1)).astype(int)
 
     df.dropna(subset=["RSI","MA20","MA50","ATR","ADX","BB_pos","MFI","stoch_k","zscore","trend_score","williams_r"], inplace=True)
@@ -196,7 +194,7 @@ def prepare_features(df):
     return df
 
 
-def fetch_data(symbol, period="2y"):
+def fetch_data(symbol, period="10y"):
     import time, random
     time.sleep(random.uniform(0.2, 0.5))
     try:
@@ -242,14 +240,14 @@ def main():
         print("No data. Exiting.")
         return
 
-    df_all = pd.concat(all_data, ignore_index=True)
+    df_all = pd.concat([d.assign(sym_id=i, Date=d.index) for i, d in enumerate(all_data)], ignore_index=True)
     df_all["Close"] = df_all["Close"].astype(float)
 
     # Fixed-horizon forward close return (research-grade target)
     # Ref: Gu, Kelly, Xiu (2020) Empirical Asset Pricing via Machine Learning
     HORIZON = 10  # trading days
     THRESHOLD = 0.02  # 2% forward close return
-    df_all["fwd_return"] = df_all["Close"].shift(-HORIZON) / df_all["Close"] - 1
+    df_all["fwd_return"] = df_all.groupby("sym_id")["Close"].shift(-HORIZON) / df_all["Close"] - 1
     df_all["target"] = (df_all["fwd_return"] >= THRESHOLD).astype(int)
 
     df_all.dropna(subset=["target", "fwd_return"] + FEATURE_COLS, inplace=True)
@@ -257,16 +255,21 @@ def main():
     print(f"\nTotal training rows: {len(df_all):,}")
     print(f"Class balance: {df_all['target'].value_counts().to_dict()}")
 
-    X        = df_all[FEATURE_COLS].values
-    y        = df_all["target"].values
-    scaler   = StandardScaler()
-    X_scaled = scaler.fit_transform(X)
-
-    split              = int(len(X_scaled) * 0.9)
-    X_train, X_val     = X_scaled[:split], X_scaled[split:]
-    y_train, y_val     = y[:split], y[split:]
+    # Time-based split: last ~6 months = validation, 14-day purge gap before it
+    cutoff     = df_all["Date"].max() - pd.Timedelta(days=183)
+    purge_edge = cutoff - pd.Timedelta(days=14)
+    train_mask = (df_all["Date"] < purge_edge).values
+    val_mask   = (df_all["Date"] >= cutoff).values
+    X_raw      = df_all[FEATURE_COLS].values
+    y          = df_all["target"].values
+    scaler     = StandardScaler().fit(X_raw[train_mask])
+    X_train, y_train = scaler.transform(X_raw[train_mask]), y[train_mask]
+    X_val,   y_val   = scaler.transform(X_raw[val_mask]),   y[val_mask]
 
     print(f"\nTraining rows: {len(X_train):,} | Validation rows: {len(X_val):,}")
+    from sklearn.metrics import roc_auc_score
+    SPW = (y_train == 0).sum() / max((y_train == 1).sum(), 1)
+    print(f"Train BUY-rate: {y_train.mean()*100:.1f}% | Val BUY-rate (base rate): {y_val.mean()*100:.1f}% | scale_pos_weight: {SPW:.2f}")
     print("\nTraining models...")
 
     dt_model = DecisionTreeClassifier(
@@ -290,7 +293,7 @@ def main():
         colsample_bytree=0.8, min_child_weight=10,
         eval_metric="logloss", random_state=42,
         verbosity=0, n_jobs=-1,
-        scale_pos_weight=2.77
+        scale_pos_weight=SPW
     )
     gb_model = GradientBoostingClassifier(
         n_estimators=200, max_depth=4,
@@ -307,16 +310,18 @@ def main():
     }
 
     results = {}
-    sample_weights = np.where(y_train == 1, 2.77, 1.0)
+    sample_weights = np.where(y_train == 1, SPW, 1.0)
     for name, model in models.items():
         print(f"  Training {name}...", end=" ", flush=True)
         if name == "Gradient Boosting":
             model.fit(X_train, y_train, sample_weight=sample_weights)
         else:
             model.fit(X_train, y_train)
-        val_acc = accuracy_score(y_val, model.predict(X_val))
+        val_pred = model.predict(X_val)
+        val_acc  = accuracy_score(y_val, val_pred)
+        val_auc  = roc_auc_score(y_val, model.predict_proba(X_val)[:, 1])
         results[name] = val_acc
-        print(f"val accuracy: {val_acc*100:.2f}%")
+        print(f"acc {val_acc*100:.1f}% | AUC {val_auc:.3f} | says BUY on {val_pred.mean()*100:.1f}% (base rate {y_val.mean()*100:.1f}%)")
 
     print("  Building SHAP explainer...", end=" ", flush=True)
     explainer = shap.TreeExplainer(xgb_model)
