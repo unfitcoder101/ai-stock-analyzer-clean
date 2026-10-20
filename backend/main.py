@@ -120,7 +120,7 @@ def get_cached_market_data(is_india=False):
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[o.strip() for o in __import__("os").getenv("ALLOWED_ORIGINS", "https://stock-advisor-here.netlify.app,http://localhost:3000,http://localhost:5500,http://127.0.0.1:5500,http://localhost:8000").split(",") if o.strip()],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -637,20 +637,13 @@ def prepare_features(df):
     # Pivot low  = low that is lower than 2 bars before and after
     # Price above pivot high = uptrend confirmed
     # Price at pivot low support = buy zone
-    df["pivot_high"] = df["High"].where(
-        (df["High"] > df["High"].shift(1)) &
-        (df["High"] > df["High"].shift(2)) &
-        (df["High"] > df["High"].shift(-1)) &
-        (df["High"] > df["High"].shift(-2)),
-        np.nan
-    )
-    df["pivot_low"] = df["Low"].where(
-        (df["Low"] < df["Low"].shift(1)) &
-        (df["Low"] < df["Low"].shift(2)) &
-        (df["Low"] < df["Low"].shift(-1)) &
-        (df["Low"] < df["Low"].shift(-2)),
-        np.nan
-    )
+    # causal pivots: a pivot at bar t-2 is only known after bars t-1 and t close
+    _h2 = df["High"].shift(2)
+    _l2 = df["Low"].shift(2)
+    _ph = (_h2 > df["High"].shift(3)) & (_h2 > df["High"].shift(4)) & (_h2 > df["High"].shift(1)) & (_h2 > df["High"])
+    _pl = (_l2 < df["Low"].shift(3)) & (_l2 < df["Low"].shift(4)) & (_l2 < df["Low"].shift(1)) & (_l2 < df["Low"])
+    df["pivot_high"] = _h2.where(_ph)
+    df["pivot_low"]  = _l2.where(_pl)
     df["pivot_high_filled"] = df["pivot_high"].ffill()
     df["pivot_low_filled"]  = df["pivot_low"].ffill()
     # Livermore: price above last pivot high = line of least resistance = BUY
@@ -665,13 +658,16 @@ def prepare_features(df):
         (df["Close"] > df["pivot_low_filled"] * 1.02)
     )
 
+    for _m in ("20","50","150","200"):
+        df[f"dist_MA{_m}"] = df["Close"] / df[f"MA{_m}"] - 1
+    df["ATR_pct"] = df["ATR"] / df["Close"]
     df.dropna(subset=["RSI","MA20","MA50","ATR","ADX","BB_pos","MFI","stoch_k","zscore"], inplace=True)
     df = df.copy()  # defragment
     return df
 
 @app.on_event("startup")
 def load_models():
-    global dt_model, rf_model, lr_model, xgb_model, gb_model, scaler, explainer
+    global dt_model, rf_model, lr_model, xgb_model, gb_model, scaler, explainer, FEATURE_COLS_SAVED
     try:
         import os
         base = os.path.dirname(os.path.abspath(__file__))
@@ -687,6 +683,7 @@ def load_models():
             gb_model = None
         # Load feature cols to verify alignment
         saved_cols = joblib.load(os.path.join(base, "feature_cols.pkl"))
+        FEATURE_COLS_SAVED = list(saved_cols)
         print(f"✅ Models loaded — {len(saved_cols)} features: {saved_cols}")
     except Exception as e:
         print(f"❌ Model load failed: {e}")
@@ -1425,7 +1422,7 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
         "williams_r","darvas_breakout_up","livermore_breakout",
         "gap_and_hold","new_52w_high","breakout_52w"
     ]
-    feat_cols = [fc for fc in feat_cols if fc in latest.index]
+    feat_cols = list(globals().get("FEATURE_COLS_SAVED") or []) or [fc for fc in feat_cols if fc in latest.index]
     feat_df   = pd.DataFrame([latest[feat_cols]])
     features  = scaler.transform(feat_df)
     dt_pred  = dt_model.predict(features)[0]
