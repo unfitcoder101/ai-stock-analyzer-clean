@@ -6,14 +6,14 @@ Start: `cd backend && python3 -m uvicorn main:app --host 127.0.0.1 --port 8000` 
 `cd frontend && python3 -m http.server 5500 --bind 127.0.0.1`, then open http://127.0.0.1:5500
 
 ## Steps
-1. **Open the page, search AAPL.** Say: "The verdict is a paper-trade rule, labelled not financial advice."
+1. **Open the page, search AAPL.** The header pill now says "Stock trend" (not the market regime). Say: "The verdict is a paper-trade rule, labelled not financial advice."
 2. **Point at the verdict and the calibrated chance.** "This is the chance of finishing in the top 30% of the universe over 10 days. Random is 30%."
 3. **Hover the ⓘ.** "It is not a profit forecast."
 4. **Show the raw ML score vs the calibrated chance.** "The raw score is a ranking score centred near 0.5; calibration maps it to an honest frequency."
-5. **Show the reliability chart.** "Fitted on 2019-2024 out-of-sample scores, tested on 2025-2026 it never saw. Brier 0.2100 vs 0.2123 for always predicting the base rate: a very small gain."
-6. **Show the explanation and its badge.** "The AI only sees a facts dict. Every number it writes is checked against those facts. If a check fails, or there is no key, you get a fixed template instead."
-7. **Show the evidence card.** "Over 8 yearly tests this model ranked no better than a simple volatility rule (AUC 0.5553 vs 0.5667; ahead in 1 of 8 years)."
-8. **Show the limitations box, then search RELIANCE.NS.** "Survivorship bias, bullish sample, only 8 folds, unvalidated keyword sentiment. Same pipeline works for NSE."
+5. **Open the Model Evaluation tab (left menu) and show the reliability chart.** "Fitted on 2019-2024 out-of-sample scores, tested on 2025-2026 it never saw. Brier 0.2100 vs 0.2123 for always predicting the base rate: a very small gain."
+6. **Show the explanation card and its badge** (rule-engine reasons sit below it). "The AI only sees a facts dict. Every number it writes is checked against those facts. If a check fails, or there is no key, you get a fixed template instead."
+7. **Stay in the Model Evaluation tab and show the evidence card** ("Model-level evidence, same for every stock"; on each stock page there is only a one-line link to it). "Over 8 yearly tests this model ranked no better than a simple volatility rule (AUC 0.5553 vs 0.5667; ahead in 1 of 8 years)."
+8. **Show the limitations box, point out "No entry because: ..." in the trade panel, then search RELIANCE.NS.** "Survivorship bias, bullish sample, only 8 folds, unvalidated keyword sentiment. Same pipeline works for NSE."
 
 ## Likely questions
 1. **Why a top-30% ranking, not up/down?** It cancels market timing: the label asks whether a stock beats most other stocks that day, not whether the market rose.

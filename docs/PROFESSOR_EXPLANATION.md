@@ -15,7 +15,7 @@ Most student stock-prediction projects show one accuracy number from one train/t
 5. A rule engine turns the score plus technical rules into a BUY, HOLD or SELL paper-trade verdict. It is labelled "not financial advice".
 6. A calibrator converts the raw ensemble score into an honest probability.
 7. An AI explainer writes a short explanation, but only from numbers the system computed, and a checker verifies the text before it is shown.
-8. An evidence card and a limitations box show the results, including the negative ones.
+8. A Model Evaluation tab shows an evidence card and the reliability chart, each stock page links to it, and a limitations box shows the weaknesses, including the negative results. The rule statistics panels are labelled as in-sample and not evidence of an edge.
 
 ## 3. How it is tested
 
@@ -63,7 +63,7 @@ The honest conclusion: the methodology is sound and reproducible, the model has 
 - **Calibration is approximate.** The calibrator is fitted on walk-forward out-of-sample scores, while the deployed model bundle may be a different fit.
 - **Sentiment is unvalidated.** The sentiment score counts keywords in headlines and was never tested historically.
 - **Checker and fixtures by the same author.** The explainer's catch rate is a sanity check, not an independent measurement.
-- **Browser and live AI.** The page was loaded in a real headless Chrome with AAPL and RELIANCE.NS and the probability, chart, evidence card, label and explanation were present. The live Groq path was not tested, because no API key was used; only the template path and the fake-client tests ran.
+- **Browser and live AI.** The page was loaded in a real headless Chrome with AAPL, NVDA and RELIANCE.NS and the probability, chart, evidence card, label and explanation were present. The live Groq model was checked on 3 symbols: the first run passed 0 of 3 because of a verifier gap (the model used a Unicode hyphen as a minus sign), which was fixed; after the fix 3 of 3 passed. Three texts is a small sample and model output varies between runs (see `research/calibration/explainer_eval.md`).
 
 ## 8. Next steps
 
