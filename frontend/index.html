@@ -118,7 +118,7 @@ body {
   <div style="display:flex;align-items:center;gap:16px">
     <div id="watchlistNav" style="display:flex;gap:8px;align-items:center"></div>
     <div style="display:flex;align-items:center;gap:8px;padding-left:16px;border-left:1px solid rgba(255,255,255,0.1)">
-      <span style="font-size:9px;font-family:'Share Tech Mono',monospace;color:rgba(255,255,255,0.3);text-transform:uppercase">Regime:</span>
+      <span style="font-size:9px;font-family:'Share Tech Mono',monospace;color:rgba(255,255,255,0.3);text-transform:uppercase">Stock trend:</span>
       <span id="modelStatus" title="Model bundle status from /health" style="padding:3px 10px;font-size:9px;font-family:'Share Tech Mono',monospace;border:1px solid rgba(255,255,255,0.15);border-radius:20px;color:rgba(255,255,255,0.5)">MODELS: …</span>
       <span id="regime" style="padding:3px 10px;background:rgba(0,255,65,0.05);color:#00ff41;font-size:9px;font-family:'Share Tech Mono',monospace;font-weight:700;border:1px solid rgba(0,255,65,0.2);border-radius:20px;text-transform:uppercase">—</span>
     </div>
@@ -154,6 +154,7 @@ body {
             <div style="font-size:9px;font-weight:700;color:rgba(255,255,255,0.2);text-transform:uppercase;letter-spacing:0.5em;margin-bottom:8px">Synthetic Verdict</div>
             <div id="verdict" class="verdict-text" style="color:#ffcc00">—</div>
             <div style="font-size:9px;font-family:'Share Tech Mono',monospace;color:rgba(255,255,255,0.45);margin-top:6px">Paper-trade rule verdict, not financial advice</div>
+            <a href="#modelStats" onclick="loadModelStats()" id="evidenceLink" style="display:block;font-size:9px;font-family:'Share Tech Mono',monospace;color:#ffcc00;margin-top:6px;text-decoration:underline;cursor:pointer;max-width:260px;margin-left:auto">Model evidence: no demonstrated edge over a plain volatility rule. See Model Evaluation.</a>
             <div style="margin-top:10px;font-size:11px;font-family:'Share Tech Mono',monospace;color:rgba(255,255,255,0.6)">
               <span title="Not a profit forecast. How to read the probability: chance of finishing in the top 30% of the universe over 10 days; random is 30%">CALIBRATED CHANCE (top 30%, 10d) ⓘ</span>
               <span id="calProb" style="color:#00f5ff;font-weight:700;margin-left:6px">—</span>
@@ -195,6 +196,7 @@ body {
             <div id="rr" style="font-size:1.3rem;font-family:'Share Tech Mono',monospace;color:#9d4edd">—</div>
           </div>
         </div>
+        <div id="noEntryReason" style="margin-top:12px;font-size:11px;font-family:'Share Tech Mono',monospace;color:#ffcc00"></div>
       </div>
     </div>
 
@@ -376,19 +378,15 @@ body {
         <div style="flex:1">
           <div style="display:flex;align-items:center;gap:16px;margin-bottom:16px;flex-wrap:wrap">
             <h2 style="font-family:'Rajdhani',sans-serif;font-size:1.8rem;font-weight:900;font-style:italic;text-transform:uppercase;color:rgba(255,255,255,0.9)">Oracle Intelligence Output</h2>
-            <span id="aiBadge" style="padding:4px 10px;background:rgba(0,245,255,0.05);border:1px solid rgba(0,245,255,0.2);font-size:9px;font-family:'Share Tech Mono',monospace;color:#00f5ff;border-radius:2px">AI NARRATIVE (GROQ)</span>
+            <span id="aiBadge" style="display:none"></span>
+
           </div>
-          <p id="aiAnalysis" style="font-family:'Share Tech Mono',monospace;font-size:12px;color:rgba(255,255,255,0.7);line-height:1.9;border-left:2px solid rgba(0,245,255,0.2);padding-left:20px;white-space:pre-wrap">Analyzing...</p>
           <div id="explainBox" style="margin-top:16px;font-family:'Share Tech Mono',monospace;font-size:12px;color:rgba(255,255,255,0.7);line-height:1.8">
             <span id="explainBadge" style="padding:3px 8px;border:1px solid rgba(0,245,255,0.3);font-size:9px;color:#00f5ff;border-radius:2px">—</span>
             <p id="explainText" style="margin-top:8px;white-space:pre-wrap"></p>
           </div>
-          <div id="evidenceCard" style="margin-top:24px;padding:16px;border:1px solid rgba(255,204,0,0.3);font-family:'Share Tech Mono',monospace;font-size:11px;color:rgba(255,255,255,0.7);line-height:1.8">
-            <div style="color:#ffcc00;font-weight:700;margin-bottom:6px">EVIDENCE CARD</div>
-            <div id="evidenceBody">Loading evidence…</div>
-            <img src="reliability.png" alt="Reliability diagram: predicted vs observed top-30% frequency on held-out 2025-2026 data" style="max-width:320px;width:100%;margin-top:10px;background:#fff" onerror="this.style.display='none'">
-            <div style="color:rgba(255,255,255,0.4);margin-top:4px">Reliability chart: held-out 2025–2026 data, isotonic calibration.</div>
-          </div>
+          <div style="margin-top:14px;font-size:9px;font-family:'Share Tech Mono',monospace;color:rgba(255,255,255,0.35);text-transform:uppercase">Rule-engine reasons</div>
+          <p id="aiAnalysis" class="reasons" style="font-family:'Share Tech Mono',monospace;font-size:12px;color:rgba(255,255,255,0.7);line-height:1.9;border-left:2px solid rgba(0,245,255,0.2);padding-left:20px;white-space:pre-wrap"></p>
           <div id="limitsBox" style="margin-top:16px;padding:16px;border:1px solid rgba(255,0,60,0.3);font-family:'Share Tech Mono',monospace;font-size:11px;color:rgba(255,255,255,0.6);line-height:1.8">
             <div style="color:#ff003c;font-weight:700;margin-bottom:6px">LIMITATIONS</div>
             Survivorship bias in the stock universe · mostly bullish 2019–2026 sample · only 8 yearly folds · scores were uncalibrated before this calibration step · keyword sentiment is unvalidated.
@@ -464,10 +462,11 @@ watchlist = watchlist.filter(s => typeof s === 'string' && /^[A-Z0-9^][A-Z0-9.\-
 
 // ── fetch wrapper: timeout, cold-start notice, JSON errors with status ────
 class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
-async function api(path, { method = 'GET', timeoutMs = 90000, coldStartMs = 6000 } = {}) {
+async function api(path, { method = 'GET', timeoutMs = 90000, coldStartMs = 3000 } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  const cold = setTimeout(() => banner('Backend is waking up (free hosting sleeps when idle). This can take up to a minute…', 'info'), coldStartMs);
+  let coldShown = false;   // banner only if the request is still pending after 3 s; hidden as soon as it settles
+  const cold = setTimeout(() => { coldShown = true; banner('Backend is waking up (free hosting sleeps when idle). This can take up to a minute…', 'info'); }, coldStartMs);
   try {
     const res = await fetch(API + path, { method, signal: ctrl.signal });
     let body = null;
@@ -478,14 +477,14 @@ async function api(path, { method = 'GET', timeoutMs = 90000, coldStartMs = 6000
     if (e.name === 'AbortError') throw new ApiError(0, 'Request timed out. The backend may be overloaded or asleep.');
     if (e instanceof ApiError) throw e;
     throw new ApiError(0, `Cannot reach backend at ${API}.`);
-  } finally { clearTimeout(timer); clearTimeout(cold); }
+  } finally { clearTimeout(timer); clearTimeout(cold); if (coldShown) banner(null); }
 }
 
 // ── model status from /health ─────────────────────────────────────────────
 async function refreshHealth() {
   const el = document.getElementById('modelStatus');
   try {
-    const h = await api('/health', { timeoutMs: 60000, coldStartMs: 4000 });
+    const h = await api('/health', { timeoutMs: 60000, coldStartMs: 3000 });
     el.innerText = `MODELS: OK · ${h.features} FEATURES`; el.style.color = '#00ff41';
     banner(null);
   } catch (e) {
@@ -555,6 +554,7 @@ function render(d) {
   const lvl = v => (isNum(v) ? cur + Number(v).toFixed(2) : 'NO TRADE');
   setText('entry', lvl(tp.entry)); setText('stopLoss', lvl(tp.stop_loss)); setText('target', lvl(tp.target));
   setText('rr', isNum(tp.risk_reward) ? '1:' + tp.risk_reward : '—');
+  setText('noEntryReason', isNum(tp.entry) ? '' : 'No entry because: ' + (tp.no_entry_reason || 'Rule gate not met'));
 
   // signals
   const sigEl = document.getElementById('signals');
@@ -576,7 +576,7 @@ function render(d) {
   setText('explainBadge', d.explanation_source === 'llm_verified' ? '✓ all numbers verified' : (d.explanation_label || 'template explanation'));
 
   // AI narrative — always rendered as text, never HTML
-  setText('aiAnalysis', d.ai_analysis || 'No analysis.');
+  { const parts = (d.ai_analysis || '').split('\n\nReasons:\n'); setText('aiAnalysis', parts.length > 1 ? parts[1] : 'No rule-engine reasons returned.'); }
   const badge = document.getElementById('aiBadge');
   if (badge) { badge.innerText = d.ai_available ? `AI NARRATIVE · ${d.ai_model || 'GROQ'}` : 'AI UNAVAILABLE · RULE-ENGINE REASONS ONLY'; badge.style.color = d.ai_available ? '#00f5ff' : '#ffcc00'; }
 
@@ -785,10 +785,12 @@ async function runMorningScan(limit = Infinity) {     // GET /morning-scan — r
   panel('topStocks', `<div style="color:#00ff41;padding:8px" class="muted-mono">🔍 Rule pre-scan of ~300 symbols (can take a few minutes)...</div>`);
   try {
     const data = await api('/morning-scan', { timeoutMs: 600000, coldStartMs: 15000 });
-    const all = data.candidates || [];
+    const seen = new Set();
+    const all = (data.candidates || []).filter(x => !seen.has(x.symbol) && seen.add(x.symbol));   // one row per symbol
+    const sameScore = all.length > 1 && all.every(x => x.score === all[0].score);
     const c = all.slice(0, limit);
     if (!c.length) { panel('topStocks', `<div class="muted-mono" style="color:#ffcc00;padding:8px">No candidates passed the rule pre-filter (${esc(data.scanned)} scanned).</div>`); return; }
-    panel('topStocks', `<div class="muted-mono" style="padding:8px;color:#00ff41;border-bottom:1px solid rgba(0,255,65,0.2)">${limit < Infinity ? 'Top ' + c.length + ' of ' : ''}${esc(data.found)} rule candidates / ${esc(data.scanned)} scanned — not ML predictions</div>` +
+    panel('topStocks', `<div class="muted-mono" style="padding:8px;color:#00ff41;border-bottom:1px solid rgba(0,255,65,0.2)">${limit < Infinity ? 'Top ' + c.length + ' of ' : ''}${all.length} rule candidates / ${esc(data.scanned)} scanned (${esc(data.universe || 'NSE (India)')}) — not ML predictions${sameScore ? '. All rule scores are identical, so this list is not a ranking.' : ''}</div>` +
       c.map(s => `<div data-load="${esc(s.symbol)}" style="padding:8px;cursor:pointer;border-bottom:1px solid rgba(255,255,255,0.04)">
           <div style="display:flex;justify-content:space-between"><span style="color:white;font-weight:700">${esc(s.symbol)}</span><span style="color:#00ff41">rule score ${esc(s.score)}</span></div>
           <div style="font-size:9px;color:rgba(255,255,255,0.3)">Trend ${esc(s.trend)} · RSI ${esc(s.rsi)} · ADX ${esc(s.adx)}${s.vcp ? ' · VCP' : ''}${s.breakout52w ? ' · 52W' : ''}</div></div>`).join(''));
@@ -811,6 +813,7 @@ async function runBacktest() {        // GET /backtest — per-symbol mini model
     const cur = currentSymbol.includes('.NS') ? '₹' : '$';
     panel('backtestResult', box(`MINI BACKTEST — ${esc(currentSymbol)}`, '#00f5ff',
       kv('Model', '5-feature RF on this symbol only (not the served ensemble)') + kv('Split', '70% train / 30% test, chronological') +
+      `<div style="font-size:9px;color:#ffcc00;margin-bottom:6px">Single symbol, 70/30 split, no costs, not evidence of an edge. In-sample rule statistics, enter-every-bar (overlapping trades), no costs. Not evidence of an edge.</div>` +
       kv('Win rate (trades)', fmt(d.win_rate ?? d.accuracy, 1, '%')) + kv('Trades W/L', `${d.wins}/${d.losses}`) + kv('P&L on ' + cur + '1000/trade', cur + d.profit) +
       kv('Sharpe (per trade)', d.sharpe_ratio) + kv('Max DD', d.max_drawdown + '%') +
       `<div style="font-size:9px;color:#ffcc00;margin-top:6px">${esc(d.honest_note)}</div>`));
@@ -823,12 +826,13 @@ async function loadModelStats() {     // GET /model-stats — stored walk-forwar
     const d = await api('/model-stats');
     const sm = d.summary;
     panel('modelStats', box('WALK-FORWARD EVALUATION', '#9d4edd',
-      kv('Years tested', sm.years_tested) + kv('Ensemble AUC (mean)', sm.mean_auc_ensemble) +
-      kv('Volatility baseline AUC', sm.mean_auc_volatility_baseline) +
+      kv('Years tested', sm.years_tested) + kv('Ensemble AUC (mean of yearly AUCs, 4-model historical run)', sm.mean_auc_ensemble) +
+      kv('Volatility baseline AUC (mean of yearly AUCs)', sm.mean_auc_volatility_baseline) +
       kv('Years ensemble AUC > baseline AUC', `${sm.years_ensemble_auc_above_baseline ?? 'N/A'}/${sm.years_tested}`) +
       kv('Years ensemble top-30% return > baseline', `${sm.years_ensemble_beats_baseline_excess_return}/${sm.years_tested}`) +
       `<div style="font-size:9px;color:rgba(255,255,255,0.4)">AUC is a ranking measure (0.5 = random order), not accuracy.</div>` +
-      `<div style="font-size:9px;color:#ffcc00;margin-top:6px">${esc(d.conclusion)} Target: ${esc(d.target)}.</div>`));
+      `<div style="font-size:9px;color:#ffcc00;margin-top:6px">${esc(d.conclusion)} Target: ${esc(d.target)}.</div>`) +
+      await evidenceHtml());
   } catch (e) { panel('modelStats', `<div style="color:#ff003c;padding:8px">FAILED: ${esc(e.message)}</div>`); }
 }
 
@@ -838,9 +842,9 @@ async function loadExpectancy() {     // GET /expectancy — generic ATR stop/ta
   try {
     const d = await api(`/expectancy?symbol=${encodeURIComponent(currentSymbol)}`);
     panel('expectancyResult', box('ATR RULE EXPECTANCY', '#ffcc00',
-      kv('Rule', 'enter every bar, 1.5 ATR stop / 2 ATR target, 5-day max') + kv('SQN', `${d.sqn} (${d.sqn_rating})`) +
+      kv('Rule', 'enter every bar, 1.5 ATR stop / 2 ATR target, 5-day max') + kv('SQN', `${d.sqn}`) +
       kv('Expectancy', d.expectancy_r + 'R') + kv('Win rate', d.win_rate + '%') + kv('Market type', d.market_type) +
-      `<div style="font-size:9px;color:rgba(255,255,255,0.4);margin-top:6px">Generic historical rule statistics — not a model forecast. No costs included.</div>`));
+      `<div style="font-size:9px;color:#ffcc00;margin-top:6px">In-sample rule statistics, enter-every-bar (overlapping trades), no costs. Not evidence of an edge.</div>`));
   } catch (e) { panel('expectancyResult', `<div style="color:#ff003c;padding:8px">FAILED: ${esc(e.message)}</div>`); }
 }
 
@@ -883,22 +887,24 @@ refreshHealth().then(() => fetchStock(new URLSearchParams(location.search).get('
 // keep the free-tier backend warm while the tab is open
 setInterval(() => { api('/health', { coldStartMs: 1e9 }).catch(() => {}); }, 4 * 60 * 1000);
 
-// ── evidence card (read-only GET /evidence) ──
-async function loadEvidence() {
-  const el = document.getElementById('evidenceBody'); if (!el) return;
+// ── evidence card (read-only GET /evidence), shown in the Model Evaluation tab ──
+async function evidenceHtml() {
   try {
     const e = await api('/evidence', { timeoutMs: 30000 });
-    const w = e.walk_forward_original_label || {};
+    const w = e.walk_forward_original_label || {}, v = e.volatility_adjusted_label || {};
     const lines = [
-      e.headline,
-      `Walk-forward AUC (8 yearly folds): ensemble ${w.ensemble_auc?.value} vs ATR-volatility baseline ${w.atr_volatility_baseline_auc?.value}; ensemble ahead in ${w.years_ensemble_beat_baseline?.value} years.`,
-      `Volatility-adjusted label: ensemble AUC ${e.volatility_adjusted_label?.ensemble_auc?.value} vs ${e.volatility_adjusted_label?.best_simple_baseline_auc_low_volatility?.value}; rank correlation ${e.volatility_adjusted_label?.ensemble_mean_ic?.value} (t ${e.volatility_adjusted_label?.ensemble_ic_t_stat?.value}).`,
-      e.framing,
+      '<b>Model-level evidence, same for every stock.</b>',
+      esc(e.headline),
+      `5-model ensemble (the served model), mean of ${esc(w.folds?.value)} yearly AUCs: ${esc(w.ensemble_auc?.value)} vs ATR-volatility baseline ${esc(w.atr_volatility_baseline_auc?.value)}; ensemble ahead in ${esc(w.years_ensemble_beat_baseline?.value)} years.`,
+      `Volatility-adjusted label: ensemble AUC ${esc(v.ensemble_auc?.value)} vs ${esc(v.best_simple_baseline_auc_low_volatility?.value)}; rank correlation ${esc(v.ensemble_mean_ic?.value)} (t ${esc(v.ensemble_ic_t_stat?.value)}).`,
+      esc(e.framing),
     ];
-    el.innerHTML = lines.filter(Boolean).map(l => `<div>${esc(l)}</div>`).join('');
-  } catch (err) { el.innerText = 'Evidence unavailable: ' + err.message; }
+    return `<div id="evidenceCard" style="margin-top:12px;padding:12px;border:1px solid rgba(255,204,0,0.3);font-family:'Share Tech Mono',monospace;font-size:11px;color:rgba(255,255,255,0.7);line-height:1.8">
+      <div style="color:#ffcc00;font-weight:700;margin-bottom:6px">EVIDENCE CARD</div>${lines.map(l => `<div>${l}</div>`).join('')}
+      <img src="reliability_dark.png" alt="Reliability diagram: predicted vs observed top-30% frequency on held-out 2025-2026 data" style="max-width:320px;width:100%;margin-top:10px" onerror="this.style.display='none'">
+      <div style="color:rgba(255,255,255,0.4);margin-top:4px">Reliability chart: held-out 2025–2026 data, isotonic calibration.</div></div>`;
+  } catch (err) { return `<div class="muted-mono" style="padding:8px">Evidence unavailable: ${esc(err.message)}</div>`; }
 }
-loadEvidence();
 </script>
 </body>
 </html>

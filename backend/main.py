@@ -49,7 +49,7 @@ except Exception:  # never let calibration break predict
 
 SCORE_DEFINITIONS = {
     "prediction": "Rule-engine verdict (BUY/HOLD/SELL) for paper trading; not a forecast of profit.",
-    "ml_score": "Mean predict_proba of 5 models that the stock lands in the top 30% of 10-trading-day returns across the training universe, x100. Uncalibrated ranking score, NOT a probability of profit.",
+    "ml_score": "Mean predict_proba of 5 models that the stock lands in the top 30% of 10-trading-day returns across the training universe, x100. Raw score (Uncalibrated ranking score). The calibrated chance is shown separately. Neither is a probability of profit.",
     "technical_score": "Raw rule-engine sum mapped linearly from [-12, +12] to [0, 100] and clipped.",
     "confidence": "Composite = 0.5*ml_score + 0.3*technical_score + 0.2*sentiment (each 0-100). Heuristic ranking score, NOT a probability. Verdicts below 52 are forced to HOLD.",
     "models": "TOP30 = that model predicts a top-30% relative 10-day return; NOT_TOP30 otherwise. Model errors are correlated, so votes are not independent.",
@@ -1843,46 +1843,64 @@ def _analyze(symbol, track=False):
     # DECISION ENGINE  (now reads REAL market data above)
     # ═══════════════════════════════════════════════════════════════════
     prediction = "HOLD"
+    hold_reason = None          # first plain-words reason the rule engine did not issue a trade (display only)
+    buy_confirmations = None
 
     if timed_exit_triggered:
         prediction = "HOLD"
+        hold_reason = "timed exit triggered (held too long)"
         if track: position_tracker.pop(symbol, None)
     elif adx_exhausted:
         prediction = "HOLD"
+        hold_reason = "trend exhausted (ADX)"
     elif weinstein_stage4:
         prediction = "HOLD"
+        hold_reason = "Weinstein Stage 4 (downtrend)"
     elif weinstein_stage3 and regime == "TREND_UP":
         prediction = "HOLD"
+        hold_reason = "Weinstein Stage 3 (topping)"
     elif weekly_bear_tide and regime == "TREND_UP":
         prediction = "HOLD"
+        hold_reason = "weekly trend is bearish"
     elif sector_downtrend and regime == "TREND_UP" and not vix_extreme_fear:
         prediction = "HOLD"
+        hold_reason = "sector is in a downtrend"
     elif rs_laggard and regime == "TREND_UP":
         prediction = "HOLD"
+        hold_reason = "stock is a relative-strength laggard"
     elif breadth_bear:
         prediction = "HOLD"
+        hold_reason = "market breadth is bearish"
     elif fii_selling and ".NS" in symbol and not vix_extreme_fear:
         prediction = "HOLD"
+        hold_reason = "FII selling in the Indian market"
     elif mkt_stage4 and not vix_extreme_fear:
         prediction = "HOLD"
+        hold_reason = "overall market is in Stage 4"
     elif (symbol in position_tracker and direction == "BUY" and
           price < position_tracker[symbol].get("entry_price", price) * 0.95):
         prediction = "HOLD"
         signals.append("⛔ Livermore: Never Average Down — Price Below Entry")
     elif debt_danger:
         prediction = "HOLD"
+        hold_reason = "debt level flagged as dangerous"
     elif lynch_category == "DECLINING":
         prediction = "HOLD"
+        hold_reason = "fundamentals classed as declining"
     elif cashflow_danger and prediction == "BUY":
         prediction = "HOLD"
+        hold_reason = "cash flow flagged as dangerous"
     elif trend_score < 6 and regime == "TREND_UP":
         prediction = "HOLD"
+        hold_reason = "trend template score below 6"
     elif not liquid:
         prediction = "HOLD"
+        hold_reason = "low liquidity"
     else:
         if regime == "TREND_UP":
             if market_top_warning and a_plus_score < 7:
                 prediction = "HOLD"
+                hold_reason = "market top warning and A+ score below 7"
             else:
                 buy_confirmations = 0
                 if weinstein_stage2 and trend_score >= 7:
@@ -1899,6 +1917,8 @@ def _analyze(symbol, track=False):
                     buy_confirmations += 1
                 if score_ml >= 0.55:
                     buy_confirmations += 1
+                if buy_confirmations < 4:
+                    hold_reason = f"only {buy_confirmations} of 7 buy confirmations met (4 needed)"
                 if buy_confirmations >= 4:
                     prediction = "BUY"
                     signals.append(f"✅ {buy_confirmations}/7 Confirmations Met — Strong Setup")
@@ -1922,33 +1942,33 @@ def _analyze(symbol, track=False):
             elif zscore_overbought and rsi > 60:                   prediction = "SELL"
             elif vix_extreme_fear and rsi < 40 and zscore_oversold: prediction = "BUY"
 
-        if prediction == "BUY"  and three_down_closes:                   prediction = "HOLD"
+        if prediction == "BUY"  and three_down_closes:                   prediction = "HOLD"; hold_reason = "three consecutive down closes"
         if prediction == "SELL" and three_up_closes:                      prediction = "HOLD"
         if prediction == "BUY"  and pct_exit_long and bars_held > 5:     prediction = "HOLD"
-        if gave_back_too_much:                                            prediction = "HOLD"
-        if oneil_profit_target and not oneil_hold_exception:              prediction = "HOLD"
-        if prediction == "BUY"  and bearish_divergence:                   prediction = "HOLD"
+        if gave_back_too_much:                                            prediction = "HOLD"; hold_reason = hold_reason or "gave back too much peak profit"
+        if oneil_profit_target and not oneil_hold_exception:              prediction = "HOLD"; hold_reason = hold_reason or "profit target zone reached"
+        if prediction == "BUY"  and bearish_divergence:                   prediction = "HOLD"; hold_reason = "bearish divergence"
         if prediction == "SELL" and bullish_divergence:                   prediction = "HOLD"
 
     # ── Time-of-day filter (skip volatile periods) ──────────────
     from datetime import datetime
     if prediction == "BUY" and not in_trading_window(symbol, _now_ist()):
-        prediction = "HOLD"
+        prediction = "HOLD"; hold_reason = "outside the optimal trading window for this market"
         signals.append("⏰ Outside optimal Indian trading window (10:30 AM - 3:00 PM IST, Mon-Fri)"
                        if ".NS" in symbol else
                        "⏰ Outside optimal US trading window (8:00 PM - 1:00 AM IST, US weekdays)")
 
     # O'Neil extended check
     if prediction == "BUY" and pct_from_52w > -2:
-        prediction = "HOLD"
+        prediction = "HOLD"; hold_reason = "stock is extended above its buy point"
         signals.append("⚠️ O'Neil: Stock Extended — More than 5% above buy point")
     climax_run = profit_pct >= 25 and bars_held <= 15
     if climax_run and prediction == "BUY":
-        prediction = "HOLD"
+        prediction = "HOLD"; hold_reason = "climax run (possible distribution)"
         signals.append("⚠️ Minervini: Climax Run — Smart Money Distributing")
 
-    if confidence < 52:    prediction = "HOLD"
-    if volatility < 0.005: prediction = "HOLD"
+    if confidence < 52:    prediction = "HOLD"; hold_reason = hold_reason or f"composite score {confidence} is below the 52 threshold"
+    if volatility < 0.005: prediction = "HOLD"; hold_reason = hold_reason or "volatility too low"
 
     if symbol in position_tracker:
         ep  = position_tracker[symbol].get("entry_price", price)
@@ -1960,7 +1980,7 @@ def _analyze(symbol, track=False):
             prediction = "HOLD"; signals.append("⛔ 8% Hard Stop — O'Neil Rule")
             if track: position_tracker.pop(symbol, None)
 
-    if prediction == "BUY"  and sentiment_score < -0.2: prediction = "HOLD"
+    if prediction == "BUY"  and sentiment_score < -0.2: prediction = "HOLD"; hold_reason = "sentiment is negative"
     if prediction == "SELL" and sentiment_score >  0.2: prediction = "HOLD"
 
     last_trade_data = position_tracker.get("_last_trade", {})
@@ -2086,6 +2106,7 @@ def _analyze(symbol, track=False):
             "r_risk":   round(abs(entry - stop_loss), 2) if prediction != "HOLD" else 0,
             "r_target": round(abs(target - entry) / abs(entry - stop_loss), 2) if prediction != "HOLD" and abs(entry - stop_loss) > 0 else 0,
             "tharp_note": f"Risk 1R to make {rr}R" if prediction != "HOLD" else "No trade",
+            "no_entry_reason": (hold_reason or "Rule gate not met") if prediction == "HOLD" else None,
         },
         "ai_analysis": ai_analysis,
         "sentiment": {"score_raw": sentiment_score, "score_normalized": sentiment_score_norm},
@@ -2682,6 +2703,7 @@ def morning_scan():
         "TSM","ASML","NVO","BABA","JD","PDD","SONY","TM","SAP",
         "BIDU","NTES","SE","GRAB","GRAB","MELI","NU","GLOB",
     ]
+    symbols = list(dict.fromkeys(symbols))   # the hand-written list repeats names; scan each symbol once
 
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -2760,6 +2782,7 @@ def morning_scan():
         "scanned":     len(symbols),
         "found":       len(results),
         "candidates":  results,
+        "universe":    "NSE (India)" if all(x.endswith(".NS") for x in symbols) else "mixed",
         "note": "These are pre-filtered candidates. Search each in /predict for full analysis."
     }
 
