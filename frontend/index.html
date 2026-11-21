@@ -422,7 +422,7 @@ const API = (() => {
   if (q) return q.replace(/\/$/, '');
   if (window.ORACLE_API_BASE) return String(window.ORACLE_API_BASE).replace(/\/$/, '');
   const local = ['localhost', '127.0.0.1', ''].includes(location.hostname) || location.protocol === 'file:';
-  return local ? 'http://127.0.0.1:8000' : 'https://stocksignal-backend-mcfs.onrender.com';
+  return local ? (window.ORACLE_API_LOCAL || 'http://127.0.0.1:8000') : String(window.ORACLE_API_PRODUCTION || '').replace(/\/$/, '');
 })();
 let currentSymbol = null;
 let lastPrediction = null;

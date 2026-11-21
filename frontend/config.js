@@ -1,0 +1,11 @@
+// Deployment configuration for the static frontend. This is the ONLY place API URLs live.
+//
+// ORACLE_API_BASE        explicit override for any host (leave "" to auto-select, see below)
+// ORACLE_API_LOCAL       used when the page is opened from localhost / 127.0.0.1 (default below)
+// ORACLE_API_PRODUCTION  used on every other host, e.g. Netlify. Set it to YOUR Render URL
+//                        and add the same URL to connect-src in netlify.toml. The backend env var
+//                        ALLOWED_ORIGINS must contain the Netlify site URL. See docs/DEPLOY.md.
+// Query-string override for quick tests: ?api=http://127.0.0.1:8000
+window.ORACLE_API_BASE = "";
+window.ORACLE_API_LOCAL = "http://127.0.0.1:8000";
+window.ORACLE_API_PRODUCTION = "https://stocksignal-backend-mcfs.onrender.com";

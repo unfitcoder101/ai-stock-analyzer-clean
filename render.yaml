@@ -1,0 +1,22 @@
+# Render blueprint for the backend (prepared, not deployed). Env var NAMES only; set values in the dashboard.
+services:
+  - type: web
+    name: synthetic-oracle-backend
+    runtime: python
+    plan: free
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: cd backend && uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.14.7
+      - key: GROQ_API_KEY       # optional; without it the explainer uses the template
+        sync: false
+      - key: ALLOWED_ORIGINS    # comma list, e.g. your Netlify URL
+        sync: false
+      - key: TRUSTED_CLIENT_IP_HEADER   # leave unset unless you have verified the header (docs/RELEASE_DECISIONS.md)
+        sync: false
+      - key: GROQ_MODEL         # optional, default openai/gpt-oss-120b
+        sync: false
+      - key: SENTIMENT_URL      # optional, external sentiment service
+        sync: false
