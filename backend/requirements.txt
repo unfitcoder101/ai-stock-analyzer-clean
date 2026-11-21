@@ -1,14 +1,19 @@
-fastapi
-uvicorn[standard]
-yfinance
-pandas
-numpy
-scikit-learn==1.6.1
-xgboost==2.1.4
-shap
-joblib
-requests
-python-dotenv
-groq
-gspread
-google-auth
+# Server dependencies, pinned to requirements.lock.txt — the environment the
+# committed model artifacts (*.pkl) were trained and validated in.
+# scikit-learn / xgboost / shap must match the pickles; change them only together
+# with a retrain.
+fastapi==0.141.1
+uvicorn[standard]==0.54.0
+yfinance==1.7.0
+pandas==3.0.6
+numpy==2.5.3
+scikit-learn==1.9.1
+xgboost==3.4.1
+shap==0.54.1
+joblib==1.6.0
+pydantic==2.13.5
+requests==2.34.2
+python-dotenv==1.2.3
+groq==1.7.0
+
+# The local Google Sheets script (sheets_sync.py) has its own file: requirements-sheets.txt.
