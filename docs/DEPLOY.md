@@ -3,6 +3,7 @@
 Framing: rigorous methodology, not new science. No trading edge is claimed.
 
 ## 0. Before you push
+0. `.env` and `backend/google_creds.json` are no longer tracked on this branch (they stay on your disk, git-ignored), but **they are still in older commits**. Before pushing anywhere shared: rotate every key that was in them (the Groq key in particular), then remove them from history (for example `git filter-repo --invert-paths --path .env --path backend/google_creds.json`) or push to a fresh repository. `.env.example` lists the variable names to set.
 1. Decide on the 8 model files (see `docs/RELEASE_DECISIONS.md`). The committed `.pkl` files use older feature names than the code; the app only works from committed files after the new ones are committed.
 2. `scripts/predeploy_check.sh` must print `PASS` (it builds a clean copy of committed files, installs requirements in a fresh venv and curls /health, /predict AAPL, /predict RELIANCE.NS, /evidence).
 
