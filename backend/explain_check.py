@@ -30,7 +30,7 @@ BANNED_PHRASES = [
 
 # Tolerance: a text number n written with d decimals matches fact v if |n - v| <= 0.5 * 10**-d,
 # i.e. n is v rounded to the precision shown in the text. Keys ending in _pct also match v/100.
-_NUM = re.compile(r"(?<![\w.])([-−]?)(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(\s*%)?")
+_NUM = re.compile(r"(?<![\w.])([-\u2010\u2011\u2012\u2013\u2212]?)(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(\s*%)?")
 _ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 _IDENT = re.compile(r"\b[A-Za-z_]+[A-Za-z_]*\d+[A-Za-z_\d]*\b")  # MA200, dist_MA20, RSI14
 _WORDNUM = re.compile(

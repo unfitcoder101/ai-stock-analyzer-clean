@@ -37,5 +37,8 @@ L += ["", "## What this does and does not show",
       "- Signed values must keep their sign: 'RSI contributes 0.331' is rejected when the fact is -0.331.",
       "- Spelled-out numbers are only caught when followed by 'percent'.",
       "- Fixtures were written by hand by the developer who also wrote the verifier, so the catch rate is an optimistic sanity check, not an independent measurement. Real LLM output has not been evaluated here (no key, offline).", ""]
-(ROOT / "research/calibration/explainer_eval.md").write_text("\n".join(L))
+out_p = ROOT / "research/calibration/explainer_eval.md"
+old = out_p.read_text() if out_p.exists() else ""
+live = old[old.index("## Live check"):] if "## Live check" in old else ""
+out_p.write_text("\n".join(L) + ("\n" + live if live else ""))
 print("faithful accepted", len(f_pass), "/", len(faith), "| bad caught", len(b_caught), "/", len(bad))

@@ -23,3 +23,9 @@ Regenerate: `python3 research/calibration/eval_explainer.py`.
 - Signed values must keep their sign: 'RSI contributes 0.331' is rejected when the fact is -0.331.
 - Spelled-out numbers are only caught when followed by 'percent'.
 - Fixtures were written by hand by the developer who also wrote the verifier, so the catch rate is an optimistic sanity check, not an independent measurement. Real LLM output has not been evaluated here (no key, offline).
+
+## Live check
+Run on 2026-11-21 with the live Groq model `openai/gpt-oss-120b` (default; key read from the environment, never printed), facts built from the running backend for AAPL, NVDA and RELIANCE.NS.
+- First run: **0 of 3** passed the verifier, 3 fell back to the template. Cause, found by inspecting the unverified number: the model wrote negative values with a non-breaking hyphen (U+2011) instead of "-", which the verifier did not recognise as a minus sign, so `-0.029` was read as `0.029`. This was a real verifier gap (not a model error), fixed by accepting Unicode hyphen/minus variants as signs; regression test `test_unicode_minus_variants_keep_their_sign`. An unsigned `0.029` for a negative fact is still rejected.
+- After the fix: **3 of 3** passed, 0 fell back.
+- Caveats: 3 texts only; model output varies between runs; the checker verifies numbers and phrases, not meaning.

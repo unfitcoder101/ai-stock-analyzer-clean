@@ -80,3 +80,14 @@ def test_fixture_catch_rates():
     caught = sum(not ec.verify_explanation(c["text"], c["facts"])["ok"] for c in bad)
     passed = sum(ec.verify_explanation(c["text"], c["facts"])["ok"] for c in good)
     assert caught == 15 and passed >= 14
+
+
+def test_unicode_minus_variants_keep_their_sign():
+    # live model output used a non-breaking hyphen (U+2011) as the minus sign
+    f = ec.build_facts("AAPL", "2026-11-14", 58.7, 0.331, "BUY", {"trend_score": -0.029})
+    for minus in ["-", "‑", "−", "–"]:
+        assert ec.verify_explanation(f"trend_score ({minus}0.029) and 33.1%", f)["ok"], minus
+    assert not ec.verify_explanation("trend_score (0.029) and 33.1%", f)["ok"]
+    # an en-dash range like 10-20 must not turn 20 into a negative number
+    f2 = ec.build_facts("AAPL", "2026-11-14", 58.7, 0.331, "BUY", {})
+    assert ec.extract_numbers("over 10–20 days", f2) == [("10", 10.0, 0), ("20", 20.0, 0)]
