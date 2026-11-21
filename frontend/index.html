@@ -514,13 +514,27 @@ async function fetchStock(symbol) {
   try {
     d = await api(`/predict?symbol=${encodeURIComponent(symbol)}&track=false`);
   } catch (e) {
-    setText('verdict', 'ERROR'); setColor('verdict', '#ff003c'); setText('price', '—');
-    banner(`${symbol}: ${e.message}`, e.status === 404 || e.status === 422 ? 'warn' : 'error');
+    const reason = (e.status === 404 || e.status === 422) ? e.message : 'backend timed out or unreachable';
+    clearStockView(symbol, reason);
+    banner(`Could not load ${symbol}: ${reason}`, e.status === 404 || e.status === 422 ? 'warn' : 'error');
     return;
   }
   banner(null);
   lastPrediction = d;
   render(d);
+}
+
+function clearStockView(symbol, reason = 'backend timed out or unreachable') {   // drop the previous stock's numbers so nothing stale sits under an ERROR verdict
+  lastPrediction = null;
+  setText('verdict', 'ERROR'); setColor('verdict', '#ff003c'); setText('price', '—');
+  document.getElementById('stockName').innerHTML = `${esc(symbol)}`;
+  ['calProb', 'confidence', 'entry', 'stopLoss', 'target', 'rr'].forEach(id => setText(id, '—'));
+  setText('scoreBreakdown', '—'); setText('noEntryReason', ''); setText('aiAnalysis', '');
+  setText('explainText', `Could not load ${symbol}: ${reason}`);
+  setText('explainBadge', '');
+  const bar = document.getElementById('confidenceBar'); if (bar) bar.style.width = '0%';
+  const pills = document.getElementById('modelPills'); if (pills) pills.innerHTML = '';
+  const sh = document.getElementById('shapPanel'); if (sh) sh.innerHTML = '';
 }
 
 function render(d) {
