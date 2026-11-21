@@ -1,0 +1,177 @@
+{
+ "headline": "Over 8 yearly tests this model ranked no better than a simple volatility rule.",
+ "framing": "Rigorous methodology, not new science. Nothing here is evidence of a trading edge.",
+ "walk_forward_original_label": {
+  "folds": {
+   "value": 8,
+   "source_file": "RESEARCH_REPORT.md",
+   "section": "12. Results - Ranking quality",
+   "source_text": "mean of 8 yearly folds"
+  },
+  "ensemble_auc": {
+   "value": 0.5553,
+   "source_file": "RESEARCH_REPORT.md",
+   "section": "12. Results - Ranking quality",
+   "source_text": "5-model ensemble | 0.5553"
+  },
+  "atr_volatility_baseline_auc": {
+   "value": 0.5667,
+   "source_file": "RESEARCH_REPORT.md",
+   "section": "12. Results - Ranking quality",
+   "source_text": "Volatility ATR_pct (baseline) | 0.5667"
+  },
+  "years_ensemble_beat_baseline": {
+   "value": "1 of 8",
+   "source_file": "RESEARCH_REPORT.md",
+   "section": "12. Results - Ranking quality",
+   "source_text": "beats the ATR baseline's AUC in 1 of 8 years"
+  },
+  "note": "EXPERIMENT_RESULTS.md section 4 reproduces this with a stricter purge as 0.5559 vs 0.5667; the original study value 0.5553 is used here."
+ },
+ "volatility_adjusted_label": {
+  "ensemble_auc": {
+   "value": 0.5156,
+   "source_file": "EXPERIMENT_RESULTS.md",
+   "section": "4. Model vs baselines (AUC)",
+   "source_text": "5-model ensemble, volatility-adjusted | 0.5156"
+  },
+  "best_simple_baseline_auc_low_volatility": {
+   "value": 0.5178,
+   "source_file": "EXPERIMENT_RESULTS.md",
+   "section": "4. Model vs baselines (AUC)",
+   "source_text": "Low volatility (-ATR%), volatility-adjusted | 0.5178"
+  },
+  "ensemble_mean_ic": {
+   "value": 0.0023,
+   "source_file": "EXPERIMENT_RESULTS.md",
+   "section": "6. Rank correlation (IC) and significance tests",
+   "source_text": "0.0023 (t 0.27) [-0.014, 0.016]"
+  },
+  "ensemble_ic_t_stat": {
+   "value": 0.27,
+   "source_file": "EXPERIMENT_RESULTS.md",
+   "section": "6. Rank correlation (IC) and significance tests",
+   "source_text": "0.0023 (t 0.27)"
+  }
+ },
+ "long_only_top30_rebalanced_10_days": {
+  "annual_return_pct_at_0_20_40_bps": {
+   "ensemble": {
+    "value": [
+     36.4,
+     34.1,
+     31.8
+    ],
+    "source_file": "RESEARCH_REPORT.md",
+    "section": "12. Results - Long-only top-30% portfolio",
+    "source_text": "Ensemble | 36.4% / 34.1% / 31.8%"
+   },
+   "atr_volatility": {
+    "value": [
+     39.7,
+     38.2,
+     36.7
+    ],
+    "source_file": "RESEARCH_REPORT.md",
+    "section": "12. Results - Long-only top-30% portfolio",
+    "source_text": "ATR volatility | 39.7% / 38.2% / 36.7%"
+   },
+   "random": {
+    "value": [
+     23.7,
+     19.4,
+     15.3
+    ],
+    "source_file": "RESEARCH_REPORT.md",
+    "section": "12. Results - Long-only top-30% portfolio",
+    "source_text": "Random | 23.7% / 19.4% / 15.3%"
+   }
+  },
+  "sharpe_at_0_bps": {
+   "ensemble": {
+    "value": 1.36,
+    "source_file": "RESEARCH_REPORT.md",
+    "section": "12. Results - Long-only top-30% portfolio",
+    "source_text": "Ensemble Sharpe (0 bps) 1.36"
+   },
+   "atr_volatility": {
+    "value": 1.35,
+    "source_file": "RESEARCH_REPORT.md",
+    "section": "12. Results - Long-only top-30% portfolio",
+    "source_text": "ATR volatility 1.35"
+   },
+   "random": {
+    "value": 1.34,
+    "source_file": "RESEARCH_REPORT.md",
+    "section": "12. Results - Long-only top-30% portfolio",
+    "source_text": "Random 1.34"
+   },
+   "equal_weight_universe": {
+    "value": 1.44,
+    "source_file": "RESEARCH_REPORT.md",
+    "section": "12. Results - Long-only top-30% portfolio",
+    "source_text": "Equal-weight universe 1.44"
+   }
+  },
+  "max_drawdown_pct": {
+   "ensemble": {
+    "value": -47,
+    "source_file": "RESEARCH_REPORT.md",
+    "section": "12. Results - Long-only top-30% portfolio",
+    "source_text": "Ensemble max drawdown -47%"
+   },
+   "atr_volatility": {
+    "value": -53,
+    "source_file": "RESEARCH_REPORT.md",
+    "section": "12. Results - Long-only top-30% portfolio",
+    "source_text": "ATR volatility -53%"
+   },
+   "random": {
+    "value": -26,
+    "source_file": "RESEARCH_REPORT.md",
+    "section": "12. Results - Long-only top-30% portfolio",
+    "source_text": "Random -26%"
+   }
+  },
+  "reading": "Not evidence of skill: random selection earned 23.7% a year and the equal-weight universe had a higher Sharpe than the ensemble (survivor-biased, strong-market sample)."
+ },
+ "calibration_heldout": {
+  "brier_raw": {
+   "value": 0.24579584275450372,
+   "source_file": "research/calibration/calibration_metrics.json",
+   "section": "computed by research/calibration/fit_calibration.py",
+   "source_text": "brier_raw"
+  },
+  "brier_calibrated": {
+   "value": 0.20998964583126042,
+   "source_file": "research/calibration/calibration_metrics.json",
+   "section": "computed by research/calibration/fit_calibration.py",
+   "source_text": "brier_calibrated"
+  },
+  "brier_constant_fit_base_rate": {
+   "value": 0.21234223285342743,
+   "source_file": "research/calibration/calibration_metrics.json",
+   "section": "computed by research/calibration/fit_calibration.py",
+   "source_text": "brier_constant_fit_base_rate"
+  },
+  "eval_start": {
+   "value": "2025-01-15",
+   "source_file": "research/calibration/calibration_metrics.json",
+   "section": "computed by research/calibration/fit_calibration.py",
+   "source_text": "eval_start"
+  },
+  "eval_end": {
+   "value": "2026-10-02",
+   "source_file": "research/calibration/calibration_metrics.json",
+   "section": "computed by research/calibration/fit_calibration.py",
+   "source_text": "eval_end"
+  }
+ },
+ "limitations": [
+  "Survivorship bias in the stock universe",
+  "Mostly bullish 2019-2026 sample",
+  "Only 8 yearly folds",
+  "Raw scores were uncalibrated before the calibration step",
+  "Keyword sentiment is unvalidated"
+ ]
+}
