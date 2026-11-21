@@ -176,7 +176,8 @@ def _groq_complete(prompt):
 
 
 LABEL_VERIFIED = "all numbers verified"
-LABEL_NO_KEY = "template explanation (no AI key)"
+LABEL_NO_KEY = "template explanation (no AI key configured)"
+LABEL_ERROR = "template explanation (AI error, fell back)"
 LABEL_FAILED = "template explanation (AI text failed verification)"
 
 
@@ -191,7 +192,7 @@ def generate_explanation(facts, llm=None):
         text = llm(build_prompt(facts))
     except Exception as e:  # provider errors are logged by type only
         log.warning("explainer LLM failed: %s", type(e).__name__)
-        return _template_result(facts, "template", LABEL_FAILED)
+        return _template_result(facts, "template", LABEL_ERROR)
     text = (text or "").strip()
     check = verify_explanation(text, facts) if text else {"ok": False, "unverified_numbers": [], "banned_phrases": []}
     if text and check["ok"]:

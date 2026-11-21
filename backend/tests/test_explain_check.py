@@ -50,13 +50,14 @@ def test_advice_phrase_rejected():
 def test_no_key_gives_template():
     r = ec.generate_explanation(FACTS)
     assert r["explanation_source"] == "template"
-    assert r["label"] == "template explanation (no AI key)"
+    assert r["label"] == "template explanation (no AI key configured)"
 
 
 def test_llm_exception_gives_template():
     r = ec.generate_explanation(FACTS, llm=FakeLLM(exc=RuntimeError("boom")))
     assert r["explanation_source"] == "template"
     assert "boom" not in json.dumps(r)
+    assert r["label"] == "template explanation (AI error, fell back)"
 
 
 def test_llm_prompt_only_contains_facts():
