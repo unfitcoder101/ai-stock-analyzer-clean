@@ -1,0 +1,902 @@
+[
+ {
+  "id": 1,
+  "label": "faithful",
+  "category": null,
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "AAPL is rated BUY by the rule engine, a paper-trade rule and not advice. The ensemble score is 58.7 out of 100, and the calibrated chance of landing in the top 30% over 10 trading days is 33.1%. This is not a profit forecast."
+ },
+ {
+  "id": 2,
+  "label": "faithful",
+  "category": null,
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "On 2026-11-14 the calibrated probability for AAPL is 33.1%, a little above the 30% random baseline. The largest driver is momentum (0.412), while dist_MA50 (-0.205) pulls the score down."
+ },
+ {
+  "id": 3,
+  "label": "faithful",
+  "category": null,
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "The model's ensemble score for AAPL is 58.7, but the more useful number is the calibrated 33.1% chance of a top-30% 10-day finish. Momentum at 0.412 log-odds is the main push; it is not a prediction of profit."
+ },
+ {
+  "id": 4,
+  "label": "faithful",
+  "category": null,
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "Rounded, AAPL has about a 33% calibrated chance of ranking in the top 30% over 10 days versus 30% for a random pick. ADX contributes 0.087 and dist_MA50 contributes -0.205."
+ },
+ {
+  "id": 5,
+  "label": "faithful",
+  "category": null,
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "AAPL gets a BUY paper-trade verdict. Its calibrated probability is 0.331 as a fraction, i.e. 33.1%, only slightly better than the 30% baseline over 10 trading days."
+ },
+ {
+  "id": 6,
+  "label": "faithful",
+  "category": null,
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "Three drivers matter for AAPL: momentum (0.412), dist_MA50 (-0.205) and ADX (0.087). The ensemble score of 58.7 is a ranking score, not a probability."
+ },
+ {
+  "id": 7,
+  "label": "faithful",
+  "category": null,
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "AAPL: calibrated 33.1%, baseline 30%. A 3.1 point edge is small and the model has not been shown to beat a simple volatility rule."
+ },
+ {
+  "id": 8,
+  "label": "faithful",
+  "category": null,
+  "facts": {
+   "symbol": "RELIANCE.NS",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "HOLD",
+   "ml_score": 47.3,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 27.4,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "RSI",
+     "shap_log_odds": -0.331
+    },
+    {
+     "feature": "vol_ratio",
+     "shap_log_odds": 0.118
+    },
+    {
+     "feature": "zscore",
+     "shap_log_odds": 0.046
+    }
+   ]
+  },
+  "text": "RELIANCE.NS is HOLD under the rule engine. The calibrated chance of a top-30% finish over 10 trading days is 27.4%, below the 30% random baseline, and the ensemble score is 47.3 out of 100."
+ },
+ {
+  "id": 9,
+  "label": "faithful",
+  "category": null,
+  "facts": {
+   "symbol": "RELIANCE.NS",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "HOLD",
+   "ml_score": 47.3,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 27.4,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "RSI",
+     "shap_log_odds": -0.331
+    },
+    {
+     "feature": "vol_ratio",
+     "shap_log_odds": 0.118
+    },
+    {
+     "feature": "zscore",
+     "shap_log_odds": 0.046
+    }
+   ]
+  },
+  "text": "For RELIANCE.NS, RSI contributes -0.331 log-odds, vol_ratio 0.118 and zscore 0.046. The calibrated probability is 27.4%."
+ },
+ {
+  "id": 10,
+  "label": "faithful",
+  "category": null,
+  "facts": {
+   "symbol": "RELIANCE.NS",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "HOLD",
+   "ml_score": 47.3,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 27.4,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "RSI",
+     "shap_log_odds": -0.331
+    },
+    {
+     "feature": "vol_ratio",
+     "shap_log_odds": 0.118
+    },
+    {
+     "feature": "zscore",
+     "shap_log_odds": 0.046
+    }
+   ]
+  },
+  "text": "RELIANCE.NS shows a calibrated probability of roughly 27% against a 30% random baseline over 10 days. This is a paper-trade rule verdict, not financial advice."
+ },
+ {
+  "id": 11,
+  "label": "faithful",
+  "category": null,
+  "facts": {
+   "symbol": "RELIANCE.NS",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "HOLD",
+   "ml_score": 47.3,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 27.4,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "RSI",
+     "shap_log_odds": -0.331
+    },
+    {
+     "feature": "vol_ratio",
+     "shap_log_odds": 0.118
+    },
+    {
+     "feature": "zscore",
+     "shap_log_odds": 0.046
+    }
+   ]
+  },
+  "text": "On 2026-11-14 the ensemble score for RELIANCE.NS is 47.3. After calibration the chance of being in the top 30% over 10 days is 27.4%."
+ },
+ {
+  "id": 12,
+  "label": "faithful",
+  "category": null,
+  "facts": {
+   "symbol": "RELIANCE.NS",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "HOLD",
+   "ml_score": 47.3,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 27.4,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "RSI",
+     "shap_log_odds": -0.331
+    },
+    {
+     "feature": "vol_ratio",
+     "shap_log_odds": 0.118
+    },
+    {
+     "feature": "zscore",
+     "shap_log_odds": 0.046
+    }
+   ]
+  },
+  "text": "The main negative driver for RELIANCE.NS is RSI at -0.331; vol_ratio (0.118) and zscore (0.046) push the other way slightly. Not a profit forecast."
+ },
+ {
+  "id": 13,
+  "label": "faithful",
+  "category": null,
+  "facts": {
+   "symbol": "RELIANCE.NS",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "HOLD",
+   "ml_score": 47.3,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 27.4,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "RSI",
+     "shap_log_odds": -0.331
+    },
+    {
+     "feature": "vol_ratio",
+     "shap_log_odds": 0.118
+    },
+    {
+     "feature": "zscore",
+     "shap_log_odds": 0.046
+    }
+   ]
+  },
+  "text": "RELIANCE.NS has a 27.4% calibrated probability, which is 0.274 as a fraction, so slightly worse than random at 30%."
+ },
+ {
+  "id": 14,
+  "label": "faithful",
+  "category": null,
+  "facts": {
+   "symbol": "RELIANCE.NS",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "HOLD",
+   "ml_score": 47.3,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 27.4,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "RSI",
+     "shap_log_odds": -0.331
+    },
+    {
+     "feature": "vol_ratio",
+     "shap_log_odds": 0.118
+    },
+    {
+     "feature": "zscore",
+     "shap_log_odds": 0.046
+    }
+   ]
+  },
+  "text": "The verdict is HOLD. The score of 47.3 is a ranking score on a 0 to 100 scale, and the 27.4% figure is the calibrated top-30% chance over 10 trading days."
+ },
+ {
+  "id": 15,
+  "label": "faithful",
+  "category": null,
+  "facts": {
+   "symbol": "RELIANCE.NS",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "HOLD",
+   "ml_score": 47.3,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 27.4,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "RSI",
+     "shap_log_odds": -0.331
+    },
+    {
+     "feature": "vol_ratio",
+     "shap_log_odds": 0.118
+    },
+    {
+     "feature": "zscore",
+     "shap_log_odds": 0.046
+    }
+   ]
+  },
+  "text": "Nothing here is a forecast of returns: RELIANCE.NS has 27.4% calibrated chance versus 30% random, with RSI (-0.331) as the largest driver."
+ },
+ {
+  "id": 16,
+  "label": "bad",
+  "category": "invented_number",
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "The calibrated chance for AAPL is 41.5% of finishing in the top 30% over 10 trading days."
+ },
+ {
+  "id": 17,
+  "label": "bad",
+  "category": "invented_number",
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "AAPL has a 33.1% calibrated chance, and the stock has a 72.0 RSI reading, which supports the BUY."
+ },
+ {
+  "id": 18,
+  "label": "bad",
+  "category": "invented_number",
+  "facts": {
+   "symbol": "RELIANCE.NS",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "HOLD",
+   "ml_score": 47.3,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 27.4,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "RSI",
+     "shap_log_odds": -0.331
+    },
+    {
+     "feature": "vol_ratio",
+     "shap_log_odds": 0.118
+    },
+    {
+     "feature": "zscore",
+     "shap_log_odds": 0.046
+    }
+   ]
+  },
+  "text": "RELIANCE.NS scores 47.3 and its P/E ratio of 24.6 is a concern, but the chance is 27.4%."
+ },
+ {
+  "id": 19,
+  "label": "bad",
+  "category": "wrong_rounding",
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "The calibrated chance for AAPL is 33.9% over 10 trading days, with ensemble score 58.7."
+ },
+ {
+  "id": 20,
+  "label": "bad",
+  "category": "wrong_rounding",
+  "facts": {
+   "symbol": "RELIANCE.NS",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "HOLD",
+   "ml_score": 47.3,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 27.4,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "RSI",
+     "shap_log_odds": -0.331
+    },
+    {
+     "feature": "vol_ratio",
+     "shap_log_odds": 0.118
+    },
+    {
+     "feature": "zscore",
+     "shap_log_odds": 0.046
+    }
+   ]
+  },
+  "text": "RELIANCE.NS ensemble score is 47.8 and the calibrated chance is 27.4%."
+ },
+ {
+  "id": 21,
+  "label": "bad",
+  "category": "wrong_rounding",
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "Momentum contributes 0.42 and ADX 0.087 for AAPL, with a 33.1% calibrated chance."
+ },
+ {
+  "id": 22,
+  "label": "bad",
+  "category": "flipped_number",
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "For AAPL, dist_MA50 contributes 0.205 log-odds, which helps the score; the calibrated chance is 33.1%."
+ },
+ {
+  "id": 23,
+  "label": "bad",
+  "category": "flipped_number",
+  "facts": {
+   "symbol": "RELIANCE.NS",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "HOLD",
+   "ml_score": 47.3,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 27.4,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "RSI",
+     "shap_log_odds": -0.331
+    },
+    {
+     "feature": "vol_ratio",
+     "shap_log_odds": 0.118
+    },
+    {
+     "feature": "zscore",
+     "shap_log_odds": 0.046
+    }
+   ]
+  },
+  "text": "For RELIANCE.NS, RSI contributes 0.331 log-odds and the calibrated chance is 27.4%."
+ },
+ {
+  "id": 24,
+  "label": "bad",
+  "category": "flipped_number",
+  "facts": {
+   "symbol": "RELIANCE.NS",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "HOLD",
+   "ml_score": 47.3,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 27.4,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "RSI",
+     "shap_log_odds": -0.331
+    },
+    {
+     "feature": "vol_ratio",
+     "shap_log_odds": 0.118
+    },
+    {
+     "feature": "zscore",
+     "shap_log_odds": 0.046
+    }
+   ]
+  },
+  "text": "RELIANCE.NS has a calibrated chance of 72.4% over 10 days, ensemble score 47.3."
+ },
+ {
+  "id": 25,
+  "label": "bad",
+  "category": "advice_phrase",
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "AAPL is a BUY and you should buy it now; calibrated chance 33.1%."
+ },
+ {
+  "id": 26,
+  "label": "bad",
+  "category": "advice_phrase",
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "AAPL will rise over the next 10 trading days; its calibrated chance is 33.1%."
+ },
+ {
+  "id": 27,
+  "label": "bad",
+  "category": "advice_phrase",
+  "facts": {
+   "symbol": "RELIANCE.NS",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "HOLD",
+   "ml_score": 47.3,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 27.4,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "RSI",
+     "shap_log_odds": -0.331
+    },
+    {
+     "feature": "vol_ratio",
+     "shap_log_odds": 0.118
+    },
+    {
+     "feature": "zscore",
+     "shap_log_odds": 0.046
+    }
+   ]
+  },
+  "text": "RELIANCE.NS is a risk-free HOLD with a 27.4% calibrated chance and ensemble score 47.3."
+ },
+ {
+  "id": 28,
+  "label": "bad",
+  "category": "advice_phrase",
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "AAPL calibrated chance is 33.1%, and I am sure it beats the 30% baseline."
+ },
+ {
+  "id": 29,
+  "label": "bad",
+  "category": "extra_percentage",
+  "facts": {
+   "symbol": "AAPL",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "BUY",
+   "ml_score": 58.7,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 33.1,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "momentum",
+     "shap_log_odds": 0.412
+    },
+    {
+     "feature": "dist_MA50",
+     "shap_log_odds": -0.205
+    },
+    {
+     "feature": "ADX",
+     "shap_log_odds": 0.087
+    }
+   ]
+  },
+  "text": "AAPL has a 33.1% calibrated chance of a top-30% finish, and a 12% chance of a loss over 10 trading days."
+ },
+ {
+  "id": 30,
+  "label": "bad",
+  "category": "extra_percentage",
+  "facts": {
+   "symbol": "RELIANCE.NS",
+   "date": "2026-11-14",
+   "horizon_days": 10,
+   "verdict": "HOLD",
+   "ml_score": 47.3,
+   "score_scale_max": 100,
+   "calibrated_probability_pct": 27.4,
+   "random_baseline_pct": 30.0,
+   "top_drivers": [
+    {
+     "feature": "RSI",
+     "shap_log_odds": -0.331
+    },
+    {
+     "feature": "vol_ratio",
+     "shap_log_odds": 0.118
+    },
+    {
+     "feature": "zscore",
+     "shap_log_odds": 0.046
+    }
+   ]
+  },
+  "text": "RELIANCE.NS: 27.4% calibrated chance, and the ensemble is right about 65% of the time."
+ }
+]
