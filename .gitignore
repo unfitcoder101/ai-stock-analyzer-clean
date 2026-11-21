@@ -1,1 +1,40 @@
 .env
+.env.*
+!.env.example
+
+# credentials — never commit
+backend/google_creds.json
+*creds*.json
+*service-account*.json
+
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# local data caches and backups
+backend/data_cache.pkl
+backend/pkl_abs/
+.backups/
+*.bak
+*.bak[0-9]*
+*.bak_*
+.DS_Store
+
+# research outputs that are too large to commit
+research/results/*.pkl
+
+# experiment artefacts: commit the small CSV/JSON/MD summaries, never models or large prediction dumps
+research/experiments/**/*.pkl
+research/experiments/**/*.joblib
+research/experiments/**/*.parquet
+research/experiments/**/models/
+
+# more credential / key patterns
+*.pem
+*.key
+*.p12
+*credentials*.json
+*client_secret*.json
+id_rsa*
+STATUS.md

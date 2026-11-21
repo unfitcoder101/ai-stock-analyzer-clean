@@ -3,14 +3,23 @@ import numpy as np
 import random
 import pandas as pd
 import requests
+import copy
 import csv
 import os                     
 import yfinance as yf
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, time as dtime
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
-from data import get_stock_data, get_stock_info
+from fastapi.responses import JSONResponse
+from model_bundle import load_bundle, ModelBundleError
+from data import get_stock_data, get_stock_info, download, fetch_history, get_fundamentals, freshness, DataUnavailable
+from features import MODEL_FEATURES, latest_model_row
+import re
+import logging
+import threading
+from zoneinfo import ZoneInfo
 from ai import analyze_stock_ai                  
+from explain_check import build_facts, generate_explanation
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
@@ -24,6 +33,82 @@ print("STOCKSIGNAL v3 — DAVEY + O'NEIL + ALDRIDGE EDITION")
 
 dt_model = None; rf_model = None; lr_model = None; xgb_model = None; gb_model = None
 scaler = None; explainer = None
+FEATURE_COLS_SAVED = None
+MODEL_STATE = {"ok": False, "error": "models not loaded yet"}
+log = logging.getLogger("oracle")
+IST = ZoneInfo("Asia/Kolkata")
+_tracking_lock = threading.Lock()
+SENTIMENT_URL = os.environ.get("SENTIMENT_URL", "https://stocksignal-sentiment.onrender.com/sentiment")
+DISCLAIMER = ("Educational research project. Not investment advice. Model outputs are experimental "
+              "signals with no demonstrated edge over a simple volatility baseline.")
+try:
+    from calibration.apply import calibration_fields as _calibration_fields
+except Exception:  # never let calibration break predict
+    def _calibration_fields(score):
+        return {"calibrated_probability": None, "calibration_note": "Calibrator unavailable; no probability shown."}
+
+SCORE_DEFINITIONS = {
+    "prediction": "Rule-engine verdict (BUY/HOLD/SELL) for paper trading; not a forecast of profit.",
+    "ml_score": "Mean predict_proba of 5 models that the stock lands in the top 30% of 10-trading-day returns across the training universe, x100. Uncalibrated ranking score, NOT a probability of profit.",
+    "technical_score": "Raw rule-engine sum mapped linearly from [-12, +12] to [0, 100] and clipped.",
+    "confidence": "Composite = 0.5*ml_score + 0.3*technical_score + 0.2*sentiment (each 0-100). Heuristic ranking score, NOT a probability. Verdicts below 52 are forced to HOLD.",
+    "models": "TOP30 = that model predicts a top-30% relative 10-day return; NOT_TOP30 otherwise. Model errors are correlated, so votes are not independent.",
+    "explainability": "SHAP values of the XGBoost model in log-odds units for the 22 inputs.",
+    "horizon": "10 trading days, relative to other stocks in the training universe.",
+}
+
+
+def _now_ist():
+    return datetime.now(IST)
+
+
+_NSE_WINDOW = (dtime(10, 30), dtime(15, 0))   # NSE 09:15-15:30 IST minus first 75 / last 30 min
+_US_WINDOW = (dtime(20, 0), dtime(1, 0))      # US cash session in IST minus ~first 60 / last 30 min
+
+
+def in_trading_window(symbol, now):
+    """True when `now` falls inside the "optimal" window for the symbol's exchange.
+
+    `now` must be timezone-aware (any zone; it is converted to IST); a naive datetime is
+    rejected because its zone would be a guess. Boundaries are inclusive. Weekends have no
+    session: the US window opens Mon-Fri at 20:00 IST and runs past midnight, so it is open
+    Tue-Sat until 01:00 IST. Known limits: the US window is fixed in IST and does not move
+    with US daylight-saving time, and exchange holidays are not modelled."""
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("in_trading_window needs a timezone-aware datetime")
+    local = now.astimezone(IST)
+    t, wd = local.time(), local.weekday()          # Mon=0 ... Sun=6
+    if ".NS" in symbol:
+        return wd < 5 and _NSE_WINDOW[0] <= t <= _NSE_WINDOW[1]
+    evening = wd < 5 and t >= _US_WINDOW[0]        # session that opened this (US) weekday
+    after_midnight = 1 <= wd <= 5 and t <= _US_WINDOW[1]   # tail of the previous weekday's session
+    return evening or after_midnight
+
+
+def _r(x, n=2):
+    return None if x is None else round(float(x), n)
+
+
+class AnalysisError(Exception):
+    def __init__(self, status_code, message):
+        super().__init__(message)
+        self.status_code = status_code
+        self.message = message
+
+
+_SYMBOL_RE = re.compile(r"^[A-Z0-9^][A-Z0-9.\-=&]{0,19}$")
+
+
+def normalize_symbol(raw):
+    sym = (raw or "").strip().upper()
+    if not _SYMBOL_RE.match(sym):
+        raise AnalysisError(422, "Invalid symbol format. Examples: AAPL, NVDA, RELIANCE.NS, TCS.NS")
+    return sym
+
+
+def composite_score(ml_score, technical_score, sentiment_norm):
+    """Weighted 0.5/0.3/0.2 blend of three 0-100 inputs. A heuristic ranking aid, NOT a probability."""
+    return round(0.5 * ml_score + 0.3 * technical_score + 0.2 * sentiment_norm, 2)
 
 model_weights = {"dt": 0.20, "rf": 0.20, "lr": 0.20, "xgb": 0.20, "gb": 0.20}
 model_performance = {"dt": [], "rf": [], "lr": [], "xgb": []}
@@ -35,94 +120,139 @@ _fundamental_cache = {}
 _cache_timestamp   = {}
 CACHE_TTL          = 3600  # 1 hour
 
-app = FastAPI()                     
+app = FastAPI(title="Synthetic Oracle API", description=DISCLAIMER)
 
-# ── Market data cache (computed once, reused for 30 min) ──────────
+
+@app.exception_handler(AnalysisError)
+def _analysis_error_handler(request, exc):
+    return JSONResponse(status_code=exc.status_code, content={"error": exc.message})
+
+# ── Market data cache (computed once per market, reused for 30 min) ──
 _market_cache = {}
-_market_cache_time = 0
 MARKET_CACHE_TTL = 1800  # 30 minutes
 
-def get_cached_market_data(is_india=False):                        
-    global _market_cache, _market_cache_time
-    import time                    
+BREADTH_SYMBOLS = {
+    "us": ["AAPL","MSFT","GOOGL","NVDA","META","AMZN","TSLA","AMD","JPM","V",
+           "UNH","JNJ","WMT","XOM","BAC","GS","HD","MCD","KO","PG"],
+    "india": ["RELIANCE.NS","TCS.NS","HDFCBANK.NS","INFY.NS","ICICIBANK.NS",
+              "SBIN.NS","WIPRO.NS","HCLTECH.NS","AXISBANK.NS","LT.NS",
+              "MARUTI.NS","BAJFINANCE.NS","TITAN.NS","ASIANPAINT.NS","ONGC.NS",
+              "NTPC.NS","SUNPHARMA.NS","DRREDDY.NS","CIPLA.NS","TATASTEEL.NS"],
+}
+
+
+def get_cached_market_data(is_india=False):
+    """Breadth, index regime/returns and US 10y-rate trend, cached per market.
+    A source that fails is listed in result["unavailable"] and stays neutral
+    (no bullish or bearish credit) instead of using made-up values."""
+    import time
     now = time.time()
-    cache_key = "india" if is_india else "us"                    
-    
-    if cache_key in _market_cache and (now - _market_cache_time) < MARKET_CACHE_TTL:
-        return _market_cache[cache_key]
-                              
-    result = {"breadth_pct": 50, "breadth_bull": False, "breadth_bear": False,
-              "breadth_mixed": True, "mkt_stage2": True, "mkt_stage4": False,
-              "mkt_return": 0, "rates_falling": False, "rates_rising": False}
-                              
-    # Breadth
-    try:
-        breadth_symbols = [
-            "AAPL","MSFT","GOOGL","NVDA","META","AMZN","TSLA","AMD","JPM","V",
-            "UNH","JNJ","WMT","XOM","BAC","GS","HD","MCD","KO","PG",
-        ] if not is_india else [
-            "RELIANCE.NS","TCS.NS","HDFCBANK.NS","INFY.NS","ICICIBANK.NS",
-            "SBIN.NS","WIPRO.NS","HCLTECH.NS","AXISBANK.NS","LT.NS",
-            "MARUTI.NS","BAJFINANCE.NS","TITAN.NS","ASIANPAINT.NS","ONGC.NS",
-            "NTPC.NS","SUNPHARMA.NS","DRREDDY.NS","CIPLA.NS","TATASTEEL.NS",
-        ]
-        import yfinance as yf
-        above = 0
-        for bsym in breadth_symbols:
-            try:
-                time.sleep(0.2)
-                bdf = yf.download(bsym, period="3mo", progress=False, auto_adjust=True)
-                if isinstance(bdf.columns, pd.MultiIndex):
-                    bdf.columns = bdf.columns.get_level_values(0)
-                if not bdf.empty:
-                    bma50 = float(bdf["Close"].rolling(50).mean().iloc[-1])
-                    bprice = float(bdf["Close"].iloc[-1])
-                    if bprice > bma50:
-                        above += 1
-            except: continue
-        pct = (above / len(breadth_symbols)) * 100
-        result["breadth_pct"]   = round(pct, 1)
-        result["breadth_bull"]  = pct > 70
-        result["breadth_bear"]  = pct < 30
-        result["breadth_mixed"] = 30 <= pct <= 70
-    except: pass
+    key = "india" if is_india else "us"
+    hit = _market_cache.get(key)
+    if hit and (now - hit[0]) < MARKET_CACHE_TTL:
+        return hit[1]
 
-    # Market regime
-    try:
-        mkt_sym = "^NSEI" if is_india else "^GSPC"
-        time.sleep(0.3)
-        mdf = yf.download(mkt_sym, period="6mo", progress=False, auto_adjust=True)
-        if isinstance(mdf.columns, pd.MultiIndex):
-            mdf.columns = mdf.columns.get_level_values(0)
-        if not mdf.empty:
-            mp = float(mdf["Close"].iloc[-1])
-            m50 = float(mdf["Close"].rolling(50).mean().iloc[-1])
-            m200 = float(mdf["Close"].rolling(200).mean().iloc[-1])
-            result["mkt_stage2"] = mp > m50 > m200
-            result["mkt_stage4"] = mp < m50 < m200
-            result["mkt_return"] = round((mp - float(mdf["Close"].iloc[0])) / float(mdf["Close"].iloc[0]) * 100, 1)
-    except: pass
+    result = {"breadth_pct": None, "breadth_bull": False, "breadth_bear": False, "breadth_mixed": False,
+              "mkt_stage2": False, "mkt_stage4": False, "mkt_return": None, "index_return_3mo": None,
+              "rates_falling": False, "rates_rising": False, "unavailable": []}
 
-    # Rates
-    try:
-        time.sleep(0.3)
-        tnx = yf.download("^TNX", period="3mo", progress=False)
-        if isinstance(tnx.columns, pd.MultiIndex):
-            tnx.columns = tnx.columns.get_level_values(0)
-        if not tnx.empty:
-            result["rates_falling"] = float(tnx["Close"].iloc[-1]) < float(tnx["Close"].iloc[0])
-            result["rates_rising"]  = float(tnx["Close"].iloc[-1]) > float(tnx["Close"].iloc[0]) * 1.05
-    except: pass
+    symbols = BREADTH_SYMBOLS[key]
+    above = ok = 0
+    for bsym in symbols:
+        try:
+            bdf = download(bsym, "3mo")
+        except DataUnavailable:
+            continue
+        if len(bdf) >= 50:
+            ok += 1
+            if float(bdf["Close"].iloc[-1]) > float(bdf["Close"].rolling(50).mean().iloc[-1]):
+                above += 1
+    if ok >= len(symbols) // 2:
+        pct = above / ok * 100
+        result.update(breadth_pct=round(pct, 1), breadth_bull=pct > 70, breadth_bear=pct < 30,
+                      breadth_mixed=30 <= pct <= 70)
+    else:
+        result["unavailable"].append("market_breadth")
 
-    _market_cache[cache_key] = result
-    _market_cache_time = now
+    try:
+        mdf = download("^NSEI" if is_india else "^GSPC", "1y")
+    except DataUnavailable:
+        mdf = pd.DataFrame()
+    if len(mdf) >= 200:
+        close = mdf["Close"]
+        mp, m50, m200 = float(close.iloc[-1]), float(close.rolling(50).mean().iloc[-1]), float(close.rolling(200).mean().iloc[-1])
+        result["mkt_stage2"] = mp > m50 > m200
+        result["mkt_stage4"] = mp < m50 < m200
+        six, three = close.iloc[-126:], close.iloc[-63:]
+        result["mkt_return"] = round((mp - float(six.iloc[0])) / float(six.iloc[0]) * 100, 1)
+        result["index_return_3mo"] = (mp - float(three.iloc[0])) / float(three.iloc[0]) * 100
+    else:
+        result["unavailable"].append("index_regime")
+
+    try:
+        tnx = download("^TNX", "3mo", auto_adjust=False)
+    except DataUnavailable:
+        tnx = pd.DataFrame()
+    if not tnx.empty:
+        result["rates_falling"] = float(tnx["Close"].iloc[-1]) < float(tnx["Close"].iloc[0])
+        result["rates_rising"]  = float(tnx["Close"].iloc[-1]) > float(tnx["Close"].iloc[0]) * 1.05
+    else:
+        result["unavailable"].append("interest_rates")
+
+    _market_cache[key] = (now, result)
     return result
+
+# ── abuse protection (no auth by design): per-client sliding-window limits on expensive or
+# state-changing routes, and at most one universe scan at a time. In-process only, so it
+# resets on restart and is per-instance; see ratelimit.py for the identity rules.
+import functools
+from ratelimit import RateLimiter, client_identity
+_RATE_LIMITS = {               # path: (max requests, window seconds)
+    "/predict": (60, 60), "/search": (120, 60), "/paper-trades/track": (20, 600),
+    "/scan": (2, 600), "/top-opportunity": (2, 600), "/morning-scan": (3, 600),
+    "/backtest": (20, 600), "/expectancy": (20, 600), "/should-trade": (20, 600),
+}
+# Name of ONE header a trusted proxy overwrites on every request ("" = trust none).
+# Default "" (safe). CF-Connecting-IP on Render is UNVERIFIED; see SECURITY.md 4a before setting it.
+# X-Forwarded-For is never trusted.
+TRUSTED_CLIENT_IP_HEADER = os.environ.get("TRUSTED_CLIENT_IP_HEADER", "").strip()
+_rate_limiter = RateLimiter(_RATE_LIMITS, max_identities=10_000)
+
+
+@app.middleware("http")
+async def _rate_limit(request, call_next):
+    if request.method != "OPTIONS" and request.url.path in _RATE_LIMITS:
+        ident = client_identity(request.client.host if request.client else None,
+                                request.headers, TRUSTED_CLIENT_IP_HEADER)
+        allowed, retry_after = _rate_limiter.check(ident, request.url.path)
+        if not allowed:
+            limit, window = _RATE_LIMITS[request.url.path]
+            return JSONResponse(status_code=429, headers={"Retry-After": str(retry_after)},
+                                content={"error": f"Rate limit: at most {limit} requests per {window}s for this endpoint"})
+    return await call_next(request)
+
+
+_scan_lock = threading.Lock()
+
+
+def _single_flight(fn):
+    """Universe scans fan out to ~300 analyses; refuse a second concurrent one."""
+    @functools.wraps(fn)
+    def wrapper(*a, **k):
+        if not _scan_lock.acquire(blocking=False):
+            return JSONResponse(status_code=429, content={"error": "A scan is already running; try again when it finishes"})
+        try:
+            return fn(*a, **k)
+        finally:
+            _scan_lock.release()
+    return wrapper
+
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in __import__("os").getenv("ALLOWED_ORIGINS", "https://stock-advisor-here.netlify.app,http://localhost:3000,http://localhost:5500,http://127.0.0.1:5500,http://localhost:8000").split(",") if o.strip()],
     allow_credentials=False,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -146,14 +276,17 @@ def get_delivery_pct(symbol):
         url = f"https://www.nseindia.com/api/quote-equity?symbol={clean}&section=trade_info"
         res = session.get(url, headers=headers, timeout=5)
         data = res.json()
-        delv_pct = float(data.get("marketDeptOrderBook", {}).get("tradeInfo", {}).get("deliveryToTradedQuantity", 0))
+        delv_raw = data.get("marketDeptOrderBook", {}).get("tradeInfo", {}).get("deliveryToTradedQuantity")
+        if delv_raw in (None, ""):
+            return None
+        delv_pct = float(delv_raw)
         return {
             "delivery_pct":    delv_pct,
             "delivery_high":   delv_pct > 60,   # 60%+ delivery = real buying
             "delivery_low":    delv_pct < 20,   # below 20% = speculation only
         }
-    except:
-        return {"delivery_pct": 0, "delivery_high": False, "delivery_low": False}
+    except Exception:
+        return None
 
 def get_pcr_data():
     """
@@ -180,7 +313,9 @@ def get_pcr_data():
                 ce_oi += record["CE"].get("openInterest", 0)
             if "PE" in record:
                 pe_oi += record["PE"].get("openInterest", 0)
-        pcr = round(pe_oi / ce_oi, 2) if ce_oi > 0 else 1.0
+        if ce_oi <= 0:
+            return None
+        pcr = round(pe_oi / ce_oi, 2)
         return {
             "pcr":          pcr,
             "pcr_bullish":  pcr > 1.2,   # too many puts = contrarian buy
@@ -189,12 +324,8 @@ def get_pcr_data():
             "total_ce_oi":  ce_oi,
             "total_pe_oi":  pe_oi,
         }
-    except:
-        return {
-            "pcr": 1.0, "pcr_bullish": False,
-            "pcr_bearish": False, "pcr_neutral": True,
-            "total_ce_oi": 0, "total_pe_oi": 0,
-        }
+    except Exception:
+        return None
 
 def get_fii_dii_data():
     """
@@ -230,6 +361,8 @@ def get_fii_dii_data():
             except:
                 continue
 
+        if not fii_net_list:
+            return None
         result = {
             "fii_net_today":    fii_net_list[0] if fii_net_list else 0,
             "fii_net_5d":       sum(fii_net_list[:5]) if fii_net_list else 0,
@@ -241,12 +374,8 @@ def get_fii_dii_data():
         _fii_cache = result
         _fii_cache_time = now
         return result
-    except:
-        return {
-            "fii_net_today": 0, "fii_net_5d": 0,
-            "dii_net_today": 0, "dii_net_5d": 0,
-            "fii_buying_streak": 0, "fii_selling_streak": 0,
-        }
+    except Exception:
+        return None
 
 def log_experiment(version, change, results):
     path = "experiments.csv"
@@ -665,92 +794,52 @@ def prepare_features(df):
     df = df.copy()  # defragment
     return df
 
+def technical_score_from_raw(score):
+    """Raw rule-engine sum -> 0-100. Keeps the original (score+12)/24 map for |score| <= 12;
+    larger sums saturate at 0 or 100 instead of leaving the range."""
+    return round(min(100.0, max(0.0, (score + 12) / 24 * 100)), 2)
+
 @app.on_event("startup")
 def load_models():
-    global dt_model, rf_model, lr_model, xgb_model, gb_model, scaler, explainer, FEATURE_COLS_SAVED
+    """Load and validate the model bundle. Never trains or writes files: an invalid
+    bundle leaves predictions disabled (/health -> 503) instead of serving a
+    different model."""
+    global dt_model, rf_model, lr_model, xgb_model, gb_model, scaler, explainer, FEATURE_COLS_SAVED, MODEL_STATE
+    base = os.environ.get("MODEL_DIR") or os.path.dirname(os.path.abspath(__file__))
     try:
-        import os
-        base = os.path.dirname(os.path.abspath(__file__))
-        dt_model  = joblib.load(os.path.join(base, "dt.pkl"))
-        rf_model  = joblib.load(os.path.join(base, "rf.pkl"))
-        lr_model  = joblib.load(os.path.join(base, "lr.pkl"))
-        xgb_model = joblib.load(os.path.join(base, "xgb.pkl"))
-        scaler    = joblib.load(os.path.join(base, "scaler.pkl"))
-        explainer = joblib.load(os.path.join(base, "explainer.pkl"))
-        try:
-            gb_model = joblib.load(os.path.join(base, "gb.pkl"))
-        except:
-            gb_model = None
-        # Load feature cols to verify alignment
-        saved_cols = joblib.load(os.path.join(base, "feature_cols.pkl"))
-        FEATURE_COLS_SAVED = list(saved_cols)
-        print(f"✅ Models loaded — {len(saved_cols)} features: {saved_cols}")
-    except Exception as e:
-        print(f"❌ Model load failed: {e}")
-        _train_from_scratch()
+        b = load_bundle(base)
+    except Exception as e:  # ModelBundleError, or anything unexpected: never crash startup, never retrain
+        dt_model = rf_model = lr_model = xgb_model = gb_model = scaler = explainer = None
+        FEATURE_COLS_SAVED = None
+        MODEL_STATE = {"ok": False, "error": str(e)}
+        print(f"❌ Model bundle invalid — predictions disabled: {e}")
+        return
+    dt_model, rf_model, lr_model = b["dt"], b["rf"], b["lr"]
+    xgb_model, gb_model = b["xgb"], b["gb"]
+    scaler, explainer = b["scaler"], b["explainer"]
+    FEATURE_COLS_SAVED = b["feature_cols"]
+    MODEL_STATE = {"ok": True, "error": None, "metadata": b["metadata"]}
+    print(f"✅ Models loaded — {len(FEATURE_COLS_SAVED)} features: {FEATURE_COLS_SAVED}")
 
-def _train_from_scratch():
-    global dt_model, rf_model, lr_model, xgb_model, scaler, explainer
-    symbols = [
-        "AAPL","TSLA","MSFT","GOOGL","AMZN",
-        "JPM","GS","BAC","MS",
-        "UBER","DIS","PYPL","CRM","ADBE",
-        "RELIANCE.NS","TCS.NS","INFY.NS","HDFCBANK.NS","ICICIBANK.NS"
-    ]
-    all_data = []
-    for s in symbols:
-        try:
-            df = get_stock_data(s)
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = df.columns.get_level_values(0)
-            df = df.loc[:, ~df.columns.duplicated()]
-            df = prepare_features(df)
-            if not df.empty:
-                all_data.append(df)
-        except Exception as e:
-            print(f"Skipped {s}: {e}")
-    if not all_data:
-        print("No training data"); return
-    df = pd.concat(all_data, ignore_index=True)
-    df["Close"] = df["Close"].astype(float)
-    df["target"] = (df["Close"].shift(-1) > df["Close"]).astype(int)
-    df.dropna(subset=["target"], inplace=True)
-    feature_cols = ["RSI","MA20","MA50","momentum","volatility",
-                    "ATR","ADX","BB_pos","vol_ratio","zscore",
-                    "trend_score","MFI","stoch_k"]
-    # Only use cols that exist
-    feature_cols = [c for c in feature_cols if c in df.columns]
-    X = df[feature_cols]
-    y = df["target"]
-    scaler    = StandardScaler()
-    X_scaled  = scaler.fit_transform(X)
-    X_scaled  = X_scaled[:-1]; y = y[:-1]
-    dt_model  = DecisionTreeClassifier(max_depth=5, random_state=42)
-    rf_model  = RandomForestClassifier(n_estimators=50, random_state=42, n_jobs=-1)
-    lr_model  = LogisticRegression(max_iter=1000, random_state=42)
-    xgb_model = XGBClassifier(n_estimators=100, max_depth=5, learning_rate=0.1,
-                               subsample=0.8, colsample_bytree=0.8,
-                               eval_metric="logloss", random_state=42, verbosity=0)
-    for m in [dt_model, rf_model, lr_model, xgb_model]:
-        m.fit(X_scaled, y)
-    explainer = shap.TreeExplainer(xgb_model)
-    import os, pickle
-    base = os.path.dirname(os.path.abspath(__file__))
-    joblib.dump(dt_model,  os.path.join(base, "dt.pkl"))
-    joblib.dump(rf_model,  os.path.join(base, "rf.pkl"))
-    joblib.dump(lr_model,  os.path.join(base, "lr.pkl"))
-    joblib.dump(xgb_model, os.path.join(base, "xgb.pkl"))
-    joblib.dump(scaler,    os.path.join(base, "scaler.pkl"))
-    joblib.dump(explainer, os.path.join(base, "explainer.pkl"))
-    joblib.dump(["RSI","MA20","MA50","momentum","volatility","ATR","ADX","BB_pos","vol_ratio","zscore","trend_score","MFI","stoch_k"], os.path.join(base, "feature_cols.pkl"))
-    print("✅ Models trained and saved")
-    print("✅ Models trained and saved")
+_EVIDENCE_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "evidence.json")
+
+
+@app.get("/evidence")
+def evidence():
+    """Read-only evidence card: figures copied from EXPERIMENT_RESULTS.md / RESEARCH_REPORT.md."""
+    import json as _json
+    try:
+        with open(_EVIDENCE_PATH, encoding="utf-8") as f:
+            return _json.load(f)
+    except (OSError, ValueError):
+        return JSONResponse(status_code=404, content={"error": "evidence file not available on this deployment"})
+
 
 @app.get("/health")
 def health():
-    return {
-        "status": "ok",
-        "models_ready": dt_model is not None,
+    body = {
+        "status": "ok" if MODEL_STATE["ok"] else "unavailable",
+        "models_ready": MODEL_STATE["ok"],
         "models_loaded": {
             "dt":  dt_model  is not None,
             "rf":  rf_model  is not None,
@@ -758,13 +847,50 @@ def health():
             "xgb": xgb_model is not None,
             "gb":  gb_model  is not None,
         },
-        "version": "v4 — 13 filters + 8 books + 300 stocks",
-        "features": 16,
-        "symbols_in_scan": 150,
+        "model_error": MODEL_STATE["error"],
+        "features": len(FEATURE_COLS_SAVED or []),
+        "feature_names": FEATURE_COLS_SAVED,
+        "bundle": MODEL_STATE.get("metadata"),
+        "disclaimer": DISCLAIMER,
     }
+    return body if MODEL_STATE["ok"] else JSONResponse(status_code=503, content=body)
+
+_SEARCH_RE = re.compile(r"^[A-Za-z0-9 .&\-^]{1,40}$")
+_yahoo_search_cache = {}          # query -> (time, results); insertion order = oldest first
+_YAHOO_SEARCH_CACHE_MAX = 500
+_yahoo_search_lock = threading.Lock()
+
+
+def _yahoo_search(q):
+    """Live Yahoo symbol search (equities/ETFs), cached 1h. Any failure -> [] so the
+    built-in list still answers; failures are never turned into fake matches."""
+    import time
+    key = q.lower()
+    with _yahoo_search_lock:                     # every cache access (read, write, evict) holds this lock
+        hit = _yahoo_search_cache.get(key)
+    if hit and time.time() - hit[0] < 3600:
+        return hit[1]
+    try:                                         # network call happens outside the lock
+        quotes = yf.Search(q, max_results=10, news_count=0, lists_count=0, timeout=8, raise_errors=True).quotes or []
+    except Exception as e:
+        log.info("Yahoo search failed: %s", type(e).__name__)
+        return []
+    out = [{"symbol": x["symbol"], "name": x.get("longname") or x.get("shortname") or x["symbol"],
+            "exchange": x.get("exchange"), "source": "yahoo"}
+           for x in quotes if x.get("symbol") and x.get("quoteType") in ("EQUITY", "ETF")]
+    with _yahoo_search_lock:
+        _yahoo_search_cache.pop(key, None)
+        _yahoo_search_cache[key] = (time.time(), out)
+        while len(_yahoo_search_cache) > _YAHOO_SEARCH_CACHE_MAX:   # one entry per distinct query: bound it
+            del _yahoo_search_cache[next(iter(_yahoo_search_cache))]
+    return out
+
 
 @app.get("/search")
-def search_stock(query: str):
+def search_stock(query: str = Query(..., min_length=1, max_length=40)):
+    q = query.strip()
+    if not q or not _SEARCH_RE.match(q):
+        raise AnalysisError(422, "Search text may only contain letters, digits, spaces and . & - ^")
     data = [
         {"symbol":"AAPL","name":"Apple"},{"symbol":"TSLA","name":"Tesla"},
         {"symbol":"MSFT","name":"Microsoft"},{"symbol":"NVDA","name":"Nvidia"},
@@ -791,7 +917,13 @@ def search_stock(query: str):
         {"symbol":"POWERGRID.NS","name":"PowerGrid"},{"symbol":"ADANIPORTS.NS","name":"Adani Ports"},
         {"symbol":"ULTRACEMCO.NS","name":"UltraTech Cement"},
     ]
-    return [s for s in data if query.lower() in s["symbol"].lower() or query.lower() in s["name"].lower()]
+    ql = q.lower()
+    results = [dict(s, source="builtin") for s in data if ql in s["symbol"].lower() or ql in s["name"].lower()]
+    seen = {r["symbol"] for r in results}
+    for r in _yahoo_search(q):
+        if r["symbol"] not in seen:
+            results.append(r); seen.add(r["symbol"])
+    return results[:20]
 
 
 # ============================================================
@@ -806,84 +938,106 @@ def search_stock(query: str):
 # ============================================================
 
 @app.get("/predict")
-def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
-    global last_trade_time, paper_trades, open_positions, position_tracker
+def predict(symbol: str = Query("AAPL"), track: bool = Query(False)):
+    """Read-only analysis. `track` is accepted for backward compatibility but ignored:
+    GET never changes paper-trading state. Use POST /paper-trades/track instead."""
+    result = _analyze(normalize_symbol(symbol), track=False)
+    if track:
+        result["note"] = "track=true is ignored on GET; use POST /paper-trades/track"
+    return result
 
-    breadth_pct = 50; breadth_bull = True
-    breadth_mixed = False; breadth_bear = False
-    rates_falling = False; rates_rising = False
-    mkt_stage2 = True; mkt_stage4 = False; mkt_return = 0
-    fii_net_today = 0; fii_net_5d = 0; dii_net_5d = 0
-    fii_buying = True; fii_selling = False
-    fii_strong_buy = False; dii_supporting = False; fii_buying_days = 0
-    delivery_pct = 0; delivery_high = False; delivery_low = False
-    pcr = 1.0; pcr_bullish = False; pcr_bearish = False
-    sector_uptrend = True; sector_downtrend = False
-    sec_momentum = 0; sector_strong = False; sector_weak = False
-    rs_vs_index = 0; rs_leader = False; rs_laggard = False; rs_rating = 0
 
-    # ── Sentiment ──────────────────────────────────────────────────────
-    try:
-        res = requests.get(f"https://stocksignal-sentiment.onrender.com/sentiment?symbol={symbol}", timeout=5)
-        sentiment_score      = res.json().get("score", 0)
-        sentiment_score_norm = round((sentiment_score + 1) * 50, 2)
-    except:
+@app.post("/paper-trades/track")
+def track_paper_trade(symbol: str = Query(...)):
+    """Explicit state-changing action: run the analysis with paper-trade tracking on.
+    A paper trade is recorded only when the verdict is BUY or SELL. In-memory only."""
+    sym = normalize_symbol(symbol)
+    with _tracking_lock:
+        before = len(paper_trades)
+        snapshot = (copy.deepcopy(position_tracker), len(open_positions), last_trade_time)
         try:
-            import yfinance as yf
+            result = _analyze(sym, track=True)
+        except BaseException:
+            _restore_tracking(before, snapshot)    # a failed analysis must not leave partial state
+            raise
+        trade = paper_trades[-1] if len(paper_trades) > before else None
+    return {"symbol": sym, "recorded": trade is not None, "trade": trade,
+            "prediction": result["prediction"], "analysis": result}
+
+
+def _restore_tracking(n_trades, snapshot):
+    global last_trade_time
+    tracker, n_open, last_time = snapshot
+    del paper_trades[n_trades:]
+    del open_positions[n_open:]
+    position_tracker.clear(); position_tracker.update(tracker)
+    last_trade_time = last_time
+
+
+def _analyze(symbol, track=False):
+    global last_trade_time, paper_trades, open_positions, position_tracker
+    if not MODEL_STATE["ok"]:
+        raise AnalysisError(503, "Model bundle unavailable; see /health")
+    try:
+        raw_df = fetch_history(symbol)
+    except DataUnavailable as e:
+        raise AnalysisError(e.status_code, e.message)
+    unavailable = []
+
+    # ── Sentiment (separate keyword-scoring service, then local news fallback) ──
+    sentiment_available = True
+    try:
+        res = requests.get(SENTIMENT_URL, params={"symbol": symbol}, timeout=5)
+        res.raise_for_status()
+        body = res.json()
+        if "error" in body or "score" not in body:
+            raise ValueError("sentiment service error")
+        sentiment_score = float(body["score"])
+    except Exception:
+        try:
             _news = yf.Ticker(symbol).news or []
             _bull = ["surge","soar","rally","jump","gain","beat","strong","growth","profit","upgrade","buy","record"]
             _bear = ["fall","drop","plunge","crash","loss","weak","miss","decline","cut","downgrade","sell","warn"]
             _scores = []
             for _a in _news[:10]:
-                _t = (_a.get("title","") + " " + (_a.get("summary","") or "")).lower()
+                _c = _a.get("content") or _a        # newer yfinance nests fields under "content"
+                _t = ((_c.get("title") or "") + " " + (_c.get("summary") or _c.get("description") or "")).lower()
                 _b = sum(1 for w in _bull if w in _t)
                 _br = sum(1 for w in _bear if w in _t)
                 _tot = _b + _br
                 _scores.append((_b - _br) / _tot if _tot > 0 else 0)
-            sentiment_score = round(sum(_scores)/len(_scores), 3) if _scores else 0
-            sentiment_score_norm = round((sentiment_score + 1) * 50, 2)
-        except:
-            sentiment_score = 0; sentiment_score_norm = 50
+            if not _scores:
+                raise ValueError("no news articles")
+            sentiment_score = round(sum(_scores)/len(_scores), 3)
+        except Exception:
+            sentiment_score = 0; sentiment_available = False
+            unavailable.append("sentiment")
+    sentiment_score_norm = round((sentiment_score + 1) * 50, 2)   # 50 = neutral when unavailable
 
-    # ── VIX Fear Gauge ─────────────────────────────────────────────────
-    try:
-        vix_df  = yf.download("^VIX", period="5d", progress=False)
-        if isinstance(vix_df.columns, pd.MultiIndex):
-            vix_df.columns = vix_df.columns.get_level_values(0)
-        vix     = float(vix_df["Close"].iloc[-1]) if not vix_df.empty else 20
-    except:
-        vix = 20
-
-    if ".NS" in symbol:
+    # ── VIX Fear Gauge (India VIX for NSE symbols); unavailable -> no VIX signals ──
+    vix = None
+    for _vsym in (["^INDIAVIX", "^VIX"] if ".NS" in symbol else ["^VIX"]):
         try:
-            ivix_df = yf.download("^INDIAVIX", period="5d", progress=False)
-            if isinstance(ivix_df.columns, pd.MultiIndex):
-                ivix_df.columns = ivix_df.columns.get_level_values(0)
-            vix = float(ivix_df["Close"].iloc[-1]) if not ivix_df.empty else vix
-        except:
-            pass
+            _vdf = download(_vsym, "5d", auto_adjust=False)
+        except DataUnavailable:
+            continue
+        if not _vdf.empty:
+            vix = float(_vdf["Close"].iloc[-1]); break
+    if vix is None:
+        unavailable.append("vix")
+    vix_extreme_fear  = vix is not None and vix > 35
+    vix_high_fear     = vix is not None and vix > 25
+    vix_neutral       = vix is not None and 15 <= vix <= 25
+    vix_complacency   = vix is not None and vix < 15
 
-    vix_extreme_fear  = vix > 35
-    vix_high_fear     = vix > 25
-    vix_neutral       = 15 <= vix <= 25
-    vix_complacency   = vix < 15
-
-    # ── Data ───────────────────────────────────────────────────────────
-    df = get_stock_data(symbol)
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-    df = df.loc[:, ~df.columns.duplicated()]
-    if "Close" not in df.columns and "Price" in df.columns:
-        df["Close"] = df["Price"]
-    if "Close" not in df.columns:
-        return {"error": "Invalid symbol"}
+    # ── Data (fetched at the top of _analyze) ─────────────────────────
+    data_fresh = freshness(raw_df)
+    df = raw_df.copy()
     df["Close"] = pd.to_numeric(df["Close"], errors="coerce")
     df.dropna(inplace=True)
-    if df.empty: return {"error": "Invalid symbol"}
-
     df = prepare_features(df)
     if df is None or df.empty or len(df) < 60:
-        return {"error": "Not enough data"}
+        raise AnalysisError(422, f"Not enough price history for {symbol} (about one year of daily bars is needed)")
 
     latest = df.iloc[-1]
     prev   = df.iloc[-2]
@@ -897,6 +1051,9 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
     atr        = float(latest["ATR"])
 
     # ── Davey indicators ───────────────────────────────────────────────
+    # prepare_features() always produces every column read via latest.get() below
+    # (tests/test_api_contracts.py::test_every_feature_read_by_analyze_is_produced), so the
+    # fallback values are never used; boolean fallbacks are False so none can add credit.
     adx            = float(latest.get("ADX", 25))
     bb_pos         = float(latest.get("BB_pos", 0.5))
     bb_upper       = float(latest.get("BB_upper", price * 1.02))
@@ -962,7 +1119,7 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
     pivot_high         = float(latest.get("pivot_high_filled", price))
     pivot_low          = float(latest.get("pivot_low_filled", price * 0.95))
     vol_breakout       = bool(latest.get("vol_breakout", False))
-    adx_rising         = bool(latest.get("ADX_rising", True))
+    adx_rising         = bool(latest.get("ADX_rising", False))
     bearish_divergence = bool(latest.get("bearish_divergence", False))
     bullish_divergence = bool(latest.get("bullish_divergence", False))
     range_contracting  = bool(latest.get("range_contracting", False))
@@ -991,39 +1148,30 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
     tt7 = bool(latest.get("tt7", False)); tt8 = bool(latest.get("tt8", False))
     tt9 = bool(latest.get("tt9", False))
 
-    weinstein_stage2 = bool(latest.get("weinstein_stage2", False))
-    weinstein_stage4 = bool(latest.get("weinstein_stage4", False))
-
     vcp_setup        = bool(latest.get("vcp_setup", False))
     vcp_contracting  = bool(latest.get("vcp_contracting", False))
     vol_dry          = bool(latest.get("vol_dry", False))
 
     ma150 = float(latest.get("MA150", ma50))
     ma200 = float(latest.get("MA200", ma50))
-    accum_days         = float(latest.get("accum_days", 10))
-    distrib_days       = float(latest.get("distrib_days", 10))
+    accum_days         = float(latest.get("accum_days", 0))
+    distrib_days       = float(latest.get("distrib_days", 0))
     institutional_buying = bool(latest.get("institutional_buying", False))
     distribution_warning = distrib_days >= 5
     distrib_count      = float(latest.get("distrib_count_25d", 0))
     follow_through     = bool(latest.get("follow_through", False))
     market_top_warning = distrib_count >= 5
-    near_52w_high      = bool(latest.get("near_52w_high", True))
+    near_52w_high      = bool(latest.get("near_52w_high", False))
     pct_from_52w       = float(latest.get("pct_from_52w_high", -10))
 
     # ── Lynch fundamentals (cached) ───────────────────────────────────
     import time
-    now = time.time()
-    if symbol in _fundamental_cache and (now - _cache_timestamp.get(symbol, 0)) < CACHE_TTL:
-        lynch_info = _fundamental_cache[symbol]
-    else:
-        try:
-            lynch_ticker = yf.Ticker(symbol)
-            lynch_info   = lynch_ticker.info or {}
-            if lynch_info:
-                _fundamental_cache[symbol] = lynch_info
-                _cache_timestamp[symbol]   = now
-        except:
-            lynch_info = {}
+    # one cached (24h) snapshot replaces six separate yf.Ticker calls per request
+    fundamentals = get_fundamentals(symbol)
+    lynch_ticker = ticker = fundamentals
+    lynch_info   = fundamentals.info or {}
+    if not lynch_info:
+        unavailable.append("fundamentals")
 
     try:
         pe_ratio      = float(lynch_info.get("trailingPE", 0) or 0)
@@ -1032,10 +1180,11 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
         peg_undervalued = 0 < peg_ratio < 1.0
         peg_fair        = 1.0 <= peg_ratio <= 2.0
         peg_overvalued  = peg_ratio > 2.0
-        debt_to_equity = float(lynch_info.get("debtToEquity", 0) or 0) / 100
-        debt_safe      = debt_to_equity < 0.5
-        debt_risky     = debt_to_equity > 1.0
-        debt_danger    = debt_to_equity > 2.0
+        _de = lynch_info.get("debtToEquity")
+        debt_to_equity = float(_de) / 100 if _de is not None else None
+        debt_safe      = debt_to_equity is not None and debt_to_equity < 0.5
+        debt_risky     = debt_to_equity is not None and debt_to_equity > 1.0
+        debt_danger    = debt_to_equity is not None and debt_to_equity > 2.0
         total_cash     = float(lynch_info.get("totalCash", 0) or 0)
         shares_out     = float(lynch_info.get("sharesOutstanding", 1) or 1)
         cash_per_share = total_cash / shares_out if shares_out > 0 else 0
@@ -1043,28 +1192,31 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
         shares_float   = float(lynch_info.get("floatShares", 0) or 0)
         shares_total   = float(lynch_info.get("sharesOutstanding", 0) or 0)
         buyback_signal = (shares_float > 0 and shares_total > 0 and shares_float < shares_total * 0.95)
-        revenue_growth = float(lynch_info.get("revenueGrowth", 0) or 0) * 100
-        if revenue_growth >= 25:   lynch_category = "FAST_GROWER"
+        _rg = lynch_info.get("revenueGrowth")
+        revenue_growth = float(_rg) * 100 if _rg is not None else None
+        if revenue_growth is None: lynch_category = "UNKNOWN"
+        elif revenue_growth >= 25: lynch_category = "FAST_GROWER"
         elif revenue_growth >= 10: lynch_category = "STALWART"
         elif revenue_growth >= 0:  lynch_category = "SLOW_GROWER"
         else:                      lynch_category = "DECLINING"
-        profit_margin  = float(lynch_info.get("profitMargins", 0) or 0) * 100
-        margin_healthy = profit_margin > 10
-        margin_strong  = profit_margin > 20
-        insider_pct    = float(lynch_info.get("heldPercentInsiders", 0) or 0) * 100
-        insider_aligned = insider_pct > 20
-        insider_strong  = insider_pct > 50
+        _pm = lynch_info.get("profitMargins")
+        profit_margin  = float(_pm) * 100 if _pm is not None else None
+        margin_healthy = profit_margin is not None and profit_margin > 10
+        margin_strong  = profit_margin is not None and profit_margin > 20
+        _ip = lynch_info.get("heldPercentInsiders")
+        insider_pct    = float(_ip) * 100 if _ip is not None else None
+        insider_aligned = insider_pct is not None and insider_pct > 20
+        insider_strong  = insider_pct is not None and insider_pct > 50
     except Exception as e:
-        peg_ratio = 999; peg_undervalued = False; peg_fair = True; peg_overvalued = False
-        debt_to_equity = 0.3; debt_safe = True; debt_risky = False; debt_danger = False
+        peg_ratio = 999; peg_undervalued = False; peg_fair = False; peg_overvalued = False
+        debt_to_equity = None; debt_safe = False; debt_risky = False; debt_danger = False
         cash_per_share = 0; cash_rich = False; buyback_signal = False
-        lynch_category = "UNKNOWN"; revenue_growth = 0; profit_margin = 0
+        lynch_category = "UNKNOWN"; revenue_growth = None; profit_margin = None
         margin_healthy = False; margin_strong = False
-        insider_pct = 0; insider_aligned = False; insider_strong = False
+        insider_pct = None; insider_aligned = False; insider_strong = False
 
     try:
-        ticker = yf.Ticker(symbol)
-        income = ticker.quarterly_financials
+        income = fundamentals.quarterly_financials
         if income is not None and not income.empty and "Net Income" in income.index:
             net_income = income.loc["Net Income"].dropna()
             if len(net_income) >= 5:
@@ -1083,7 +1235,7 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
         eps_growth = 0; eps_accelerating = False; eps_decelerating = False
 
     try:
-        earn_hist = yf.Ticker(symbol).earnings_history
+        earn_hist = fundamentals.earnings_history
         if earn_hist is not None and not earn_hist.empty:
             latest_earn = earn_hist.iloc[0]
             est   = float(latest_earn.get("epsEstimate", 0) or 0)
@@ -1105,11 +1257,11 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
         rd_ratio     = (rd_expense / total_rev * 100) if total_rev > 0 else 0
         rd_investing = rd_ratio > 5
         rd_heavy     = rd_ratio > 10
-        employees      = float(lynch_info.get("fullTimeEmployees", 1) or 1)
+        employees      = float(lynch_info.get("fullTimeEmployees") or 0)
         rev_per_emp    = (total_rev / employees) if employees > 0 else 0
         efficient_sales = rev_per_emp > 500_000
         op_cashflow  = float(lynch_info.get("operatingCashflow", 0) or 0)
-        net_income   = float(lynch_info.get("netIncomeToCommon", 1) or 1)
+        net_income   = float(lynch_info.get("netIncomeToCommon") or 0)
         cashflow_quality = (op_cashflow > net_income * 0.8) if net_income > 0 else False
         cashflow_danger  = (op_cashflow < net_income * 0.3) if net_income > 0 else False
         capex        = abs(float(lynch_info.get("capitalExpenditures", 0) or 0))
@@ -1156,7 +1308,7 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
                 annual_growth_ok = False; annual_growth_rate = 0
         else:
             annual_growth_ok = False; annual_growth_rate = 0
-        roe        = float(ticker.info.get("returnOnEquity", 0) or 0) * 100
+        roe        = float(lynch_info.get("returnOnEquity", 0) or 0) * 100
         roe_strong = roe > 17
     except:
         annual_growth_ok = False; annual_growth_rate = 0
@@ -1171,123 +1323,60 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
 
     is_india = ".NS" in symbol
     mkt_data = get_cached_market_data(is_india)
+    unavailable.extend(mkt_data["unavailable"])
     breadth_pct   = mkt_data["breadth_pct"]
     breadth_bull  = mkt_data["breadth_bull"]
     breadth_bear  = mkt_data["breadth_bear"]
     breadth_mixed = mkt_data["breadth_mixed"]
     mkt_stage2    = mkt_data["mkt_stage2"]
     mkt_stage4    = mkt_data["mkt_stage4"]
-    mkt_return    = mkt_data["mkt_return"]
+    mkt_return    = mkt_data["mkt_return"] or 0
     rates_falling = mkt_data["rates_falling"]
     rates_rising  = mkt_data["rates_rising"]
 
-    # ===================================================================
-    # ===== FIX 1: MARKET CONTEXT NOW COMPUTED HERE (BEFORE ENGINE) =====
-    # ===================================================================
-
-    # ── PCR (India only) ───────────────────────────────────────────────
-    if ".NS" in symbol:
-        try:
-            pcr_data    = get_pcr_data()
-            pcr         = pcr_data["pcr"]
-            pcr_bullish = pcr_data["pcr_bullish"]
-            pcr_bearish = pcr_data["pcr_bearish"]
-        except:
-            pcr = 1.0; pcr_bullish = False; pcr_bearish = False
-    else:
-        pcr = 1.0; pcr_bullish = False; pcr_bearish = False
-
-    # ── Delivery % (India only) ───────────────────────────────────────
-    if ".NS" in symbol:
-        try:
-            delv_data     = get_delivery_pct(symbol)
-            delivery_pct  = delv_data["delivery_pct"]
-            delivery_high = delv_data["delivery_high"]
-            delivery_low  = delv_data["delivery_low"]
-        except:
-            delivery_pct = 0; delivery_high = False; delivery_low = False
-    else:
-        delivery_pct = 0; delivery_high = False; delivery_low = False
-
-    # ── FII/DII Flow (India only) ─────────────────────────────────────
-    if ".NS" in symbol:
-        try:
-            fii_data         = get_fii_dii_data()
-            fii_net_today    = fii_data["fii_net_today"]
-            fii_net_5d       = fii_data["fii_net_5d"]
-            dii_net_5d       = fii_data["dii_net_5d"]
-            fii_buying       = fii_net_5d > 0
-            fii_selling      = fii_net_5d < -500
-            fii_strong_buy   = fii_net_5d > 2000
-            dii_supporting   = dii_net_5d > 0
-            fii_buying_days  = fii_data["fii_buying_streak"]
-        except:
-            fii_net_today = 0; fii_net_5d = 0; dii_net_5d = 0
-            fii_buying = True; fii_selling = False
-            fii_strong_buy = False; dii_supporting = False; fii_buying_days = 0
-    else:
-        fii_net_today = 0; fii_net_5d = 0; dii_net_5d = 0
-        fii_buying = True; fii_selling = False
-        fii_strong_buy = False; dii_supporting = False; fii_buying_days = 0
-
-    # ── Zweig Monetary Filter ─────────────────────────────────────────
-    try:
-        tnx = yf.download("^TNX", period="3mo", progress=False)
-        if not tnx.empty:
-            if isinstance(tnx.columns, pd.MultiIndex):
-                tnx.columns = tnx.columns.get_level_values(0)
-            rate_now   = float(tnx["Close"].iloc[-1])
-            rate_3mo   = float(tnx["Close"].iloc[0])
-            rates_falling = rate_now < rate_3mo
-            rates_rising  = rate_now > rate_3mo * 1.05
+    # ── NSE-only context (PCR, delivery %, FII/DII). Failures stay neutral. ──
+    pcr = None; pcr_bullish = pcr_bearish = False
+    delivery_pct = None; delivery_high = delivery_low = False
+    fii_net_today = fii_net_5d = dii_net_5d = 0
+    fii_buying = fii_selling = fii_strong_buy = dii_supporting = False; fii_buying_days = 0
+    if is_india:
+        pcr_data = get_pcr_data()
+        if pcr_data:
+            pcr, pcr_bullish, pcr_bearish = pcr_data["pcr"], pcr_data["pcr_bullish"], pcr_data["pcr_bearish"]
         else:
-            rates_falling = False; rates_rising = False
-    except:
-        rates_falling = False; rates_rising = False
-
-
-    # ── Relative Strength vs Index ────────────────────────────────────
-    try:
-        index_sym = "^NSEI" if ".NS" in symbol else "^GSPC"
-        time.sleep(0.5)
-        idx_df    = yf.download(index_sym, period="3mo", progress=False)
-        time.sleep(0.3)
-        stk_df    = yf.download(symbol, period="3mo", progress=False)
-        if not idx_df.empty and not stk_df.empty:
-            if isinstance(idx_df.columns, pd.MultiIndex):
-                idx_df.columns = idx_df.columns.get_level_values(0)
-            if isinstance(stk_df.columns, pd.MultiIndex):
-                stk_df.columns = stk_df.columns.get_level_values(0)
-            idx_return  = (float(idx_df["Close"].iloc[-1]) - float(idx_df["Close"].iloc[0])) / float(idx_df["Close"].iloc[0]) * 100
-            stk_return  = (float(stk_df["Close"].iloc[-1]) - float(stk_df["Close"].iloc[0])) / float(stk_df["Close"].iloc[0]) * 100
-            rs_vs_index = stk_return - idx_return
-            rs_leader   = rs_vs_index > 10
-            rs_laggard  = rs_vs_index < -10
-            rs_rating   = round(stk_return - idx_return, 1)
+            unavailable.append("nse_pcr")
+        delv_data = get_delivery_pct(symbol)
+        if delv_data:
+            delivery_pct, delivery_high, delivery_low = delv_data["delivery_pct"], delv_data["delivery_high"], delv_data["delivery_low"]
         else:
-            rs_vs_index = 0; rs_leader = False; rs_laggard = False; rs_rating = 0
-    except:
-        rs_vs_index = 0; rs_leader = False; rs_laggard = False; rs_rating = 0
-
-    # ── Market Regime — Index health ──────────────────────────────────
-    try:
-        mkt_sym = "^NSEI" if ".NS" in symbol else "^GSPC"
-        mkt_df  = yf.download(mkt_sym, period="6mo", progress=False)
-        if not mkt_df.empty:
-            if isinstance(mkt_df.columns, pd.MultiIndex):
-                mkt_df.columns = mkt_df.columns.get_level_values(0)
-            mkt_ma50  = float(mkt_df["Close"].rolling(50).mean().iloc[-1])
-            mkt_ma200 = float(mkt_df["Close"].rolling(200).mean().iloc[-1])
-            mkt_price = float(mkt_df["Close"].iloc[-1])
-            mkt_stage2 = mkt_price > mkt_ma50 > mkt_ma200
-            mkt_stage4 = mkt_price < mkt_ma50 < mkt_ma200
-            mkt_return = (mkt_price - float(mkt_df["Close"].iloc[0])) / float(mkt_df["Close"].iloc[0]) * 100
+            unavailable.append("nse_delivery")
+        fii_data = get_fii_dii_data()
+        if fii_data:
+            fii_net_today   = fii_data["fii_net_today"]
+            fii_net_5d      = fii_data["fii_net_5d"]
+            dii_net_5d      = fii_data["dii_net_5d"]
+            fii_buying      = fii_net_5d > 0
+            fii_selling     = fii_net_5d < -500
+            fii_strong_buy  = fii_net_5d > 2000
+            dii_supporting  = dii_net_5d > 0
+            fii_buying_days = fii_data["fii_buying_streak"]
         else:
-            mkt_stage2 = True; mkt_stage4 = False; mkt_return = 0
-    except:
-        mkt_stage2 = True; mkt_stage4 = False; mkt_return = 0
+            unavailable.append("nse_fii_dii")
 
-    # ── Sector Rotation Filter ────────────────────────────────────────
+    # ── Relative strength vs index over the last 63 trading days ──────
+    rs_vs_index = 0; rs_leader = rs_laggard = False; rs_rating = 0
+    idx_ret = mkt_data.get("index_return_3mo")
+    if idx_ret is not None and len(raw_df) >= 63:
+        _c = raw_df["Close"].iloc[-63:]
+        stk_return  = (float(_c.iloc[-1]) - float(_c.iloc[0])) / float(_c.iloc[0]) * 100
+        rs_vs_index = stk_return - idx_ret
+        rs_leader   = rs_vs_index > 10
+        rs_laggard  = rs_vs_index < -10
+        rs_rating   = round(rs_vs_index, 1)
+    else:
+        unavailable.append("relative_strength")
+
+    # ── Sector Rotation Filter (no sector data -> no sector credit) ───
     SECTOR_ETFS = {
         "AAPL":"XLK","MSFT":"XLK","GOOGL":"XLK","NVDA":"XLK","AMD":"XLK",
         "META":"XLK","INTC":"XLK","QCOM":"XLK","ADBE":"XLK","CRM":"XLK",
@@ -1308,34 +1397,27 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
         "MARUTI.NS":"^CNXAUTO","TATAMOTORS.NS":"^CNXAUTO","HEROMOTOCO.NS":"^CNXAUTO",
         "EICHERMOT.NS":"^CNXAUTO","BAJAJ-AUTO.NS":"^CNXAUTO",
     }
-    try:
-        sector_etf = SECTOR_ETFS.get(symbol)
-        if sector_etf:
-            sec_df = yf.download(sector_etf, period="3mo", progress=False)
-            if not sec_df.empty:
-                if isinstance(sec_df.columns, pd.MultiIndex):
-                    sec_df.columns = sec_df.columns.get_level_values(0)
-                sec_ma20  = float(sec_df["Close"].rolling(20).mean().iloc[-1])
-                sec_ma50  = float(sec_df["Close"].rolling(50).mean().iloc[-1])
-                sec_price = float(sec_df["Close"].iloc[-1])
-                sector_uptrend   = sec_price > sec_ma20 > sec_ma50
-                sector_downtrend = sec_price < sec_ma20 < sec_ma50
-                sec_momentum     = (sec_price - float(sec_df["Close"].iloc[0])) / float(sec_df["Close"].iloc[0]) * 100
-                sector_strong    = sec_momentum > 5
-                sector_weak      = sec_momentum < -5
-            else:
-                sector_uptrend = True; sector_downtrend = False
-                sector_strong = False; sector_weak = False; sec_momentum = 0
+    sector_uptrend = sector_downtrend = sector_strong = sector_weak = False; sec_momentum = 0
+    sector_etf = SECTOR_ETFS.get(symbol)
+    if sector_etf:
+        try:
+            sec_df = download(sector_etf, "3mo")
+        except DataUnavailable:
+            sec_df = pd.DataFrame()
+        if len(sec_df) >= 50:
+            sec_ma20  = float(sec_df["Close"].rolling(20).mean().iloc[-1])
+            sec_ma50  = float(sec_df["Close"].rolling(50).mean().iloc[-1])
+            sec_price = float(sec_df["Close"].iloc[-1])
+            sector_uptrend   = sec_price > sec_ma20 > sec_ma50
+            sector_downtrend = sec_price < sec_ma20 < sec_ma50
+            sec_momentum     = (sec_price - float(sec_df["Close"].iloc[0])) / float(sec_df["Close"].iloc[0]) * 100
+            sector_strong    = sec_momentum > 5
+            sector_weak      = sec_momentum < -5
         else:
-            sector_uptrend = True; sector_downtrend = False
-            sector_strong = False; sector_weak = False; sec_momentum = 0
-    except:
-        sector_uptrend = True; sector_downtrend = False
-        sector_strong = False; sector_weak = False; sec_momentum = 0
+            unavailable.append("sector")
+    else:
+        unavailable.append("sector_unmapped")
 
-    # ===================================================================
-    # ===== END FIX 1 BLOCK =====
-    # ===================================================================
 
     prev_close      = float(prev["Close"])
     atr_breakout_up = price > (prev_close + 1.0 * atr)
@@ -1388,7 +1470,7 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
     current_profit = (price - entry_price) if direction == "BUY" else (entry_price - price) if direction == "SELL" else 0.0
     if current_profit > peak_profit:
         peak_profit = current_profit
-        if symbol in position_tracker:
+        if track and symbol in position_tracker:
             position_tracker[symbol]["peak_profit"] = peak_profit
 
     if peak_profit <= 0:
@@ -1422,9 +1504,15 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
         "williams_r","darvas_breakout_up","livermore_breakout",
         "gap_and_hold","new_52w_high","breakout_52w"
     ]
-    feat_cols = list(globals().get("FEATURE_COLS_SAVED") or []) or [fc for fc in feat_cols if fc in latest.index]
-    feat_df   = pd.DataFrame([latest[feat_cols]])
-    features  = scaler.transform(feat_df)
+    # Inputs come from features.py — the same code train.py used — never from the rule-engine frame.
+    try:
+        feat_df = latest_model_row(raw_df)
+    except ValueError:
+        raise AnalysisError(422, f"Not enough price history to compute the 22 model features for {symbol}")
+    if feat_df.index[-1] != df.index[-1]:
+        raise AnalysisError(422, "Latest bar is missing indicator values; try again after the next close")
+    feat_cols = list(FEATURE_COLS_SAVED)
+    features  = scaler.transform(feat_df[feat_cols].values)
     dt_pred  = dt_model.predict(features)[0]
     rf_pred  = rf_model.predict(features)[0]
     lr_pred  = lr_model.predict(features)[0]
@@ -1446,12 +1534,17 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
                            lr_prob*model_weights["lr"] + xgb_prob*model_weights["xgb"] +
                            gb_prob*model_weights["gb"]) * 100, 2)
 
-    shap_values = explainer.shap_values(features)[0]
-    shap_sorted = dict(sorted({feat_cols[i]: float(shap_values[i]) for i in range(len(feat_cols))}.items(),
-                               key=lambda x: abs(x[1]), reverse=True))
-    votes     = dt_pred + rf_pred + lr_pred + xgb_pred + (gb_pred if gb_model else 0)
-    total_models = 5 if gb_model else 4
-    agreement = f"{votes}/{total_models} models bullish"
+    try:
+        shap_values = np.asarray(explainer.shap_values(features))[0]
+        shap_sorted = dict(sorted({feat_cols[i]: float(shap_values[i]) for i in range(len(feat_cols))}.items(),
+                                   key=lambda x: abs(x[1]), reverse=True))
+    except Exception as e:
+        log.warning("SHAP failed for %s: %s", symbol, type(e).__name__)
+        shap_sorted = None
+        unavailable.append("shap")
+    votes     = int(dt_pred + rf_pred + lr_pred + xgb_pred + gb_pred)
+    total_models = 5
+    agreement = f"{votes}/{total_models} models predict a top-30% 10-day relative return"
 
     # ── A+ Setup Score (now uses REAL rs_leader / sector_uptrend) ─────
     a_plus_conditions = sum([
@@ -1662,7 +1755,7 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
             signals.append(f"🔥 PCR {pcr} — Extreme Fear in Options — Contrarian BUY [Zweig]"); score += 3
         elif pcr_bearish:
             signals.append(f"⚠️ PCR {pcr} — Extreme Greed in Options — Caution"); score -= 2
-        else:
+        elif pcr is not None:
             signals.append(f"PCR {pcr} — Neutral Options Sentiment")
     if ".NS" in symbol and delivery_high:
         signals.append(f"📦 Delivery {delivery_pct:.0f}% — Real Buying"); score += 2
@@ -1694,7 +1787,7 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
         signals.append(f"⭐ RS Leader +{rs_rating}% vs Index — Outperforming [O'Neil]"); score += 3
     elif rs_laggard:
         signals.append(f"RS Laggard {rs_rating}% vs Index — Underperforming [O'Neil]"); score -= 2
-    else:
+    elif "relative_strength" not in unavailable:
         signals.append(f"RS Neutral {rs_rating}% vs Index")
     if mkt_stage2:
         signals.append(f"✅ Index Stage 2 +{mkt_return:.1f}% — Green Light"); score += 2
@@ -1743,8 +1836,8 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
     if oneil_hold_exception:
         signals.append(f"🚀 +{profit_pct:.1f}% in {bars_held} days — O'Neil Hold Exception (fast mover)")
 
-    technical_score = round(((score + 12) / 24) * 100, 2)
-    confidence = round(0.5 * ml_confidence + 0.3 * technical_score + 0.2 * sentiment_score_norm, 2)
+    technical_score = technical_score_from_raw(score)
+    confidence = composite_score(ml_confidence, technical_score, sentiment_score_norm)
 
     # ═══════════════════════════════════════════════════════════════════
     # DECISION ENGINE  (now reads REAL market data above)
@@ -1752,7 +1845,8 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
     prediction = "HOLD"
 
     if timed_exit_triggered:
-        prediction = "HOLD"; position_tracker.pop(symbol, None)
+        prediction = "HOLD"
+        if track: position_tracker.pop(symbol, None)
     elif adx_exhausted:
         prediction = "HOLD"
     elif weinstein_stage4:
@@ -1837,24 +1931,12 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
         if prediction == "SELL" and bullish_divergence:                   prediction = "HOLD"
 
     # ── Time-of-day filter (skip volatile periods) ──────────────
-    from datetime import datetime, time
-    current_time = datetime.now().time()
-    is_indian = ".NS" in symbol
-    
-    if is_indian:
-        # Indian market hours: 9:15 AM - 3:30 PM IST
-        # Skip first 75 min and last 30 min
-        if current_time < time(10, 30) or current_time > time(15, 0):
-            if prediction == "BUY":
-                prediction = "HOLD"
-                signals.append("⏰ Outside optimal Indian trading window (10:30 AM - 3:00 PM)")
-    else:
-        # US market hours: 7:00 PM - 1:30 AM IST
-        # Skip first 60 min and last 30 min (in IST)
-        if not (time(20, 0) <= current_time or current_time <= time(1, 0)):
-            if prediction == "BUY":
-                prediction = "HOLD"
-                signals.append("⏰ Outside optimal US trading window (8:00 PM - 1:00 AM IST)")
+    from datetime import datetime
+    if prediction == "BUY" and not in_trading_window(symbol, _now_ist()):
+        prediction = "HOLD"
+        signals.append("⏰ Outside optimal Indian trading window (10:30 AM - 3:00 PM IST, Mon-Fri)"
+                       if ".NS" in symbol else
+                       "⏰ Outside optimal US trading window (8:00 PM - 1:00 AM IST, US weekdays)")
 
     # O'Neil extended check
     if prediction == "BUY" and pct_from_52w > -2:
@@ -1872,9 +1954,11 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
         ep  = position_tracker[symbol].get("entry_price", price)
         dir_p = position_tracker[symbol].get("direction", "")
         if dir_p == "BUY"  and (ep - price) / ep * 100 >= 8:
-            prediction = "HOLD"; signals.append("⛔ 8% Hard Stop — O'Neil Rule"); position_tracker.pop(symbol, None)
+            prediction = "HOLD"; signals.append("⛔ 8% Hard Stop — O'Neil Rule")
+            if track: position_tracker.pop(symbol, None)
         elif dir_p == "SELL" and (price - ep) / ep * 100 >= 8:
-            prediction = "HOLD"; signals.append("⛔ 8% Hard Stop — O'Neil Rule"); position_tracker.pop(symbol, None)
+            prediction = "HOLD"; signals.append("⛔ 8% Hard Stop — O'Neil Rule")
+            if track: position_tracker.pop(symbol, None)
 
     if prediction == "BUY"  and sentiment_score < -0.2: prediction = "HOLD"
     if prediction == "SELL" and sentiment_score >  0.2: prediction = "HOLD"
@@ -1938,8 +2022,8 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
         else:
             target = round(entry + (1.5 * risk), 2)  # 1.5R for weak
     elif prediction == "SELL":
-        entry = round(price, 2);
-        top_loss = round(entry * 1.08, 2); 
+        entry = round(price, 2)
+        stop_loss = round(entry * 1.08, 2)
         target = round(entry * 0.84, 2)
     else:
         entry = stop_loss = target = "-"
@@ -1952,7 +2036,7 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
     else:
         position_size = capital_used = 0; rr = "-"
 
-    if prediction in ("BUY","SELL"):
+    if track and prediction in ("BUY","SELL"):
         trade = {"time": str(datetime.now()), "symbol": symbol, "prediction": prediction,
                  "price": round(price,2), "confidence": confidence, "regime": regime,
                  "target": target, "stop_loss": stop_loss, "position_size": position_size}
@@ -1972,17 +2056,25 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
     if annual_growth_ok: reason.append("3Y earnings growth [O'Neil]")
     if not liquid:       reason.append("LOW LIQUIDITY")
 
-    ai_analysis  = analyze_stock_ai(symbol, trend, round(rsi,2), prediction, confidence)
+    _shap_top = dict(list((shap_sorted or {}).items())[:3])
+    _cal = _calibration_fields(ml_confidence / 100.0)
+    _facts = build_facts(symbol, str(df.index[-1])[:10], ml_confidence, _cal["calibrated_probability"],
+                         prediction, _shap_top)
+    explain = generate_explanation(_facts)
+    ai_available = explain["explanation_source"] == "llm_verified"
+    ai_analysis  = (explain["explanation"] if ai_available else
+                    "AI narrative unavailable (Groq not configured, not reachable, or its text failed number verification). "
+                    "The reasons below are generated by the rule engine, not by an LLM.")
     ai_analysis += "\n\nReasons:\n" + ", ".join(reason)
 
-    info       = get_stock_info(symbol)
-    best_model = max([("Decision Tree",dt_prob),("Random Forest",rf_prob),
-                      ("Logistic",lr_prob),("XGBoost",xgb_prob)], key=lambda x: x[1])[0]
+    company    = lynch_info.get("longName") or lynch_info.get("shortName") or symbol
+    best_model = max([("Decision Tree",dt_prob),("Random Forest",rf_prob),("Logistic",lr_prob),
+                      ("XGBoost",xgb_prob),("Gradient Boosting",gb_prob)], key=lambda x: x[1])[0]
 
     return {
         "symbol": symbol, "sentiment_score": sentiment_score,
         "best_model": best_model,
-        "company": info.get("name", symbol),
+        "company": company,
         "price": round(price, 2), "prediction": prediction, "confidence": confidence,
         "confidence_breakdown": {"ml_confidence": ml_confidence,
                                  "technical_score": technical_score, "agreement": agreement},
@@ -2023,19 +2115,19 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
             "market_top_warning": market_top_warning, "follow_through": follow_through,
             "institutional_buying": institutional_buying,
             "trailing_stop": round(price-(2.0*atr),2) if prediction=="BUY" else round(price+(2.0*atr),2) if prediction=="SELL" else "-",
-            "vix": round(vix, 2),
-            "vix_zone": "EXTREME_FEAR" if vix_extreme_fear else "HIGH_FEAR" if vix_high_fear else "COMPLACENCY" if vix_complacency else "NEUTRAL",
+            "vix": _r(vix, 2),
+            "vix_zone": "UNAVAILABLE" if vix is None else "EXTREME_FEAR" if vix_extreme_fear else "HIGH_FEAR" if vix_high_fear else "COMPLACENCY" if vix_complacency else "NEUTRAL",
             "triple_screen_buy": triple_screen_buy, "triple_screen_sell": triple_screen_sell,
             "weekly_bull_tide": weekly_bull_tide,
             "weinstein_stage": 1 if weinstein_stage1 else 2 if weinstein_stage2 else 3 if weinstein_stage3 else 4 if weinstein_stage4 else 0,
             "weinstein_breakout": weinstein_breakout,
             "lynch_data": {
                 "peg_ratio": round(peg_ratio, 2) if peg_ratio < 999 else "N/A",
-                "peg_zone": "UNDERVALUED" if peg_undervalued else "FAIR" if peg_fair else "OVERVALUED",
-                "debt_to_equity": round(debt_to_equity, 2),
-                "debt_zone": "DANGER" if debt_danger else "RISKY" if debt_risky else "SAFE",
-                "lynch_category": lynch_category, "revenue_growth": round(revenue_growth, 1),
-                "profit_margin": round(profit_margin, 1), "insider_pct": round(insider_pct, 1),
+                "peg_zone": "UNKNOWN" if peg_ratio >= 999 else "UNDERVALUED" if peg_undervalued else "FAIR" if peg_fair else "OVERVALUED",
+                "debt_to_equity": _r(debt_to_equity, 2),
+                "debt_zone": "UNKNOWN" if debt_to_equity is None else "DANGER" if debt_danger else "RISKY" if debt_risky else "SAFE",
+                "lynch_category": lynch_category, "revenue_growth": _r(revenue_growth, 1),
+                "profit_margin": _r(profit_margin, 1), "insider_pct": _r(insider_pct, 1),
                 "cash_per_share": round(cash_per_share, 2), "buyback_signal": buyback_signal,
                 "inventory_warning": inventory_warning, "fisher_score": fisher_score,
                 "fisher_quality": "OUTSTANDING" if fisher_outstanding else "GOOD" if fisher_good else "WEAK",
@@ -2046,13 +2138,13 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
             "weinstein_stage2": weinstein_stage2, "weinstein_stage4": weinstein_stage4,
             "vcp_setup": vcp_setup, "ma150": round(ma150, 2), "ma200": round(ma200, 2),
             "sector_uptrend": sector_uptrend, "mkt_stage2": mkt_stage2, "mkt_stage4": mkt_stage4,
-            "mkt_return": round(mkt_return, 1), "sector_momentum": round(sec_momentum, 1),
+            "mkt_return": _r(mkt_data["mkt_return"], 1), "sector_momentum": round(sec_momentum, 1),
             "rs_vs_index": rs_rating, "rs_leader": rs_leader, "rs_laggard": rs_laggard,
             "pcr": pcr, "pcr_bullish": pcr_bullish, "pcr_bearish": pcr_bearish,
             "fii_net_5d": round(fii_net_5d, 0), "fii_buying": fii_buying,
             "fii_selling": fii_selling, "dii_supporting": dii_supporting,
             "gap_up": gap_up, "gap_down": gap_down, "gap_and_hold": gap_and_hold, "gap_and_fail": gap_and_fail,
-            "breadth_pct": round(breadth_pct, 1), "breadth_bull": breadth_bull, "breadth_bear": breadth_bear,
+            "breadth_pct": _r(breadth_pct, 1), "breadth_bull": breadth_bull, "breadth_bear": breadth_bear,
             "breakout_52w": breakout_52w, "earnings_beat_big": earnings_beat_big,
             "surprise_pct": round(surprise_pct, 1),
             "darvas_breakout_up": darvas_breakout_up, "darvas_inside_box": inside_box,
@@ -2060,11 +2152,11 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
             "livermore_breakout": livermore_breakout, "livermore_support": livermore_support,
             "pivot_high": round(pivot_high, 2), "pivot_low": round(pivot_low, 2),
         },
-        "models": {"decision_tree": "BUY" if dt_pred==1 else "SELL",
-                   "random_forest": "BUY" if rf_pred==1 else "SELL",
-                   "logistic": "BUY" if lr_pred==1 else "SELL",
-                   "xgboost": "BUY" if xgb_pred==1 else "SELL",
-                   "gradient_boosting": "BUY" if gb_pred==1 else "SELL"},
+        "models": {"decision_tree": "TOP30" if dt_pred==1 else "NOT_TOP30",
+                   "random_forest": "TOP30" if rf_pred==1 else "NOT_TOP30",
+                   "logistic": "TOP30" if lr_pred==1 else "NOT_TOP30",
+                   "xgboost": "TOP30" if xgb_pred==1 else "NOT_TOP30",
+                   "gradient_boosting": "TOP30" if gb_pred==1 else "NOT_TOP30"},
         "votes": int(votes), "regime": regime, "score": int(score),
         "a_plus_setup": a_plus_setup, "a_plus_score": a_plus_score,
         "pyramid_signal": pyramid_signal, "pyramid_note": pyramid_note,
@@ -2072,9 +2164,26 @@ def predict(symbol: str = Query("AAPL"), track: bool = Query(True)):
         "market_structure": {"support": round(support,2), "resistance": round(resistance,2), "atr": round(atr,2)},
         "trailing_stop_price": trailing_stop_price,
         "profit_pct_current": round(profit_pct, 2),
+        "ml_score": ml_confidence,
+        **_cal,
+        "explanation": explain["explanation"],
+        "explanation_source": explain["explanation_source"],
+        "explanation_label": explain["label"],
+        "verification": explain["verification"],
+        "technical_score": technical_score,
+        "technical_score_raw": int(score),
+        "score_definitions": SCORE_DEFINITIONS,
+        "ai_available": ai_available,
+        "ai_model": __import__("ai").groq_model() if ai_available else None,
+        "shap_available": shap_sorted is not None,
+        "data_quality": {"unavailable": sorted(set(unavailable)), "sentiment_available": sentiment_available,
+                         "price_data": data_fresh},
+        "tracked": bool(track),
+        "disclaimer": DISCLAIMER,
     }
 
 @app.get("/scan")
+@_single_flight
 def scan_opportunities():
     symbols = [
         # NIFTY 50
@@ -2134,15 +2243,16 @@ def scan_opportunities():
         "TSM","ASML","NVO","BABA","JD","PDD","SONY","TM","SAP",
     ]
 
+    if not MODEL_STATE["ok"]:
+        return JSONResponse(status_code=503, content={"error": "Model bundle unavailable; see /health"})
+
     buy_signals = []
     errors      = []
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     def scan_one(s):
         try:
-            res = predict(s, track=False)
-            if res is None or "error" in res:
-                return None
+            res = _analyze(s, track=False)
             return {
                 "symbol":        res["symbol"],
                 "price":         res["price"],
@@ -2199,6 +2309,7 @@ def scan_opportunities():
     }
 
 @app.get("/top-opportunity")
+@_single_flight
 def top_opportunity():
     symbols = [
         # NIFTY 50
@@ -2257,11 +2368,13 @@ def top_opportunity():
         # GLOBAL
         "TSM","ASML","NVO","BABA","JD","PDD","SONY","TM","SAP",
     ]
+    if not MODEL_STATE["ok"]:
+        return JSONResponse(status_code=503, content={"error": "Model bundle unavailable; see /health"})
     results = []
     for s in symbols:
         try:
             import signal as sig
-            res = predict(s, track=False)
+            res = _analyze(s, track=False)
             if "confidence" in res and isinstance(res["confidence"], (int, float)):
                 results.append({"symbol": res["symbol"], "confidence": res["confidence"],
                                  "prediction": res["prediction"]})
@@ -2282,13 +2395,14 @@ def top_opportunity():
 
 @app.get("/backtest")
 def backtest(symbol: str = "AAPL"):
+    symbol = normalize_symbol(symbol)
     df = get_stock_data(symbol)
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     df = df.loc[:, ~df.columns.duplicated()]
-    if df.empty: return {"error": "Invalid symbol"}
+    if df.empty: return JSONResponse(status_code=404, content={"error": "No price data for symbol (invalid, delisted or provider unavailable)"})
     df = prepare_features(df)
-    if len(df) < 150: return {"error": "Not enough data"}
+    if len(df) < 150: return JSONResponse(status_code=422, content={"error": "Not enough data"})
 
     # ── Walk-forward split ────────────────────────────────────────────
     # Train on first 70% of data, test on last 30%
@@ -2313,7 +2427,7 @@ def backtest(symbol: str = "AAPL"):
     y_train    = y_train[:-5]
 
     if len(X_train) < 50:
-        return {"error": "Not enough training data"}
+        return JSONResponse(status_code=422, content={"error": "Not enough training data"})
 
     sc_wf      = StandardScaler()
     X_train_sc = sc_wf.fit_transform(X_train)
@@ -2351,7 +2465,7 @@ def backtest(symbol: str = "AAPL"):
 
     total    = wins + losses
     if total == 0:
-        return {"error": "No trades generated"}
+        return JSONResponse(status_code=422, content={"error": "No trades generated"})
 
     # ── Metrics ───────────────────────────────────────────────────────
     accuracy = round(wins / total * 100, 2)
@@ -2371,12 +2485,14 @@ def backtest(symbol: str = "AAPL"):
     # Profit factor
     gross_wins   = sum(p for p in trades_log if p > 0)
     gross_losses = abs(sum(p for p in trades_log if p < 0))
-    profit_factor = round(gross_wins / gross_losses, 2) if gross_losses > 0 else 999
+    profit_factor = round(gross_wins / gross_losses, 2) if gross_losses > 0 else None   # undefined without losses; never an invented number
 
     return {
         "symbol":         symbol,
-        "method":         "walk_forward — trained on 70%, tested on unseen 30%",
-        "accuracy":       accuracy,
+        "method":         "Per-symbol 5-feature RandomForest trained on this symbol's first 70%, tested on the last 30% "
+                          "(single chronological split). NOT the served 22-feature ensemble.",
+        "win_rate":       accuracy,            # % of simulated trades that made money
+        "accuracy":       accuracy,            # deprecated alias of win_rate (kept for API compatibility)
         "total_trades":   total,
         "wins":           wins,
         "losses":         losses,
@@ -2387,130 +2503,64 @@ def backtest(symbol: str = "AAPL"):
         "profit_factor":  profit_factor,
         "train_rows":     split,
         "test_rows":      len(test_df),
-        "honest_note":    "This accuracy is real — model never saw test data",
+        "honest_note":    "Out-of-sample for this mini-model only. Win rate is the share of simulated trades that made money; it is not classifier accuracy and not evidence of profitability. Costs are a flat 0.2% slippage per side.",
     }
+
+
+_RETIRED = ("This endpoint was retired: it fed 5 features into the 22-feature model, so it either "
+            "crashed or returned fabricated 0% results. See /model-stats for the stored walk-forward evaluation.")
 
 
 @app.get("/simulate-profit")
 def simulate_profit(symbol: str = "AAPL"):
-    df = get_stock_data(symbol); df = prepare_features(df)
-    capital = 100000
-    for i in range(50, len(df)-1):
-        row = df.iloc[i]
-        feat = pd.DataFrame([row[["RSI","MA20","MA50","momentum","volatility"]]])
-        f    = scaler.transform(feat)
-        pred = rf_model.predict(f)[0]
-        nxt  = float(df.iloc[i+1]["Close"]); cur = float(row["Close"])
-        capital += (nxt-cur) if pred==1 else (cur-nxt)
-    return {"final_capital": round(capital,2), "profit": round(capital-100000,2)}
+    return JSONResponse(status_code=410, content={"error": _RETIRED})
+
+
+WALK_FORWARD_RESULTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "walk_forward_results.csv")
+_WF_COLUMNS = ("year", "auc_ensemble", "auc_ATR_baseline", "ens_minus_ATR")
 
 
 @app.get("/model-stats")
 def model_stats(symbol: str = "AAPL"):
-    from sklearn.metrics import confusion_matrix, accuracy_score
-    df = get_stock_data(symbol)
-    if isinstance(df.columns, pd.MultiIndex): df.columns = df.columns.get_level_values(0)
-    df = df.loc[:, ~df.columns.duplicated()]
-    if df.empty: return {"error": "Invalid symbol"}
-    df = prepare_features(df)
-    if len(df) < 100: return {"error": "Not enough data"}
-    y_true=[]; dt_p=[]; rf_p=[]; lr_p=[]; xgb_p=[]
-    for i in range(50, len(df)-1):
-        row  = df.iloc[i].copy()
-        feat = pd.DataFrame([row[["RSI","MA20","MA50","momentum","volatility"]]])
-        f    = scaler.transform(feat)
-        actual = 1 if float(df.iloc[i+1]["Close"]) > float(row["Close"]) else 0
-        y_true.append(actual)
-        dt_p.append(dt_model.predict(f)[0]); rf_p.append(rf_model.predict(f)[0])
-        lr_p.append(lr_model.predict(f)[0]); xgb_p.append(xgb_model.predict(f)[0])
-    global model_weights
-    accs = {"dt": accuracy_score(y_true,dt_p), "rf": accuracy_score(y_true,rf_p),
-            "lr": accuracy_score(y_true,lr_p), "xgb": accuracy_score(y_true,xgb_p)}
-    total = sum(accs.values())
-    model_weights = {k: v/total for k,v in accs.items()}
-    return {"decision_tree_accuracy": round(accs["dt"]*100,2),
-            "random_forest_accuracy": round(accs["rf"]*100,2),
-            "logistic_accuracy":      round(accs["lr"]*100,2),
-            "xgboost_accuracy":       round(accs["xgb"]*100,2),
-            "weights": model_weights,
-            "decision_tree_cm": confusion_matrix(y_true,dt_p).tolist(),
-            "random_forest_cm": confusion_matrix(y_true,rf_p).tolist(),
-            "logistic_cm":      confusion_matrix(y_true,lr_p).tolist()}
+    """Stored out-of-sample walk-forward evaluation (walk_forward_results.csv, produced by
+    walk_forward.py). Pooled over the training universe; not recomputed per request or per symbol.
+    A missing or unreadable file is a 503, never a partial or invented summary."""
+    unavailable = JSONResponse(status_code=503, content={"error": "walk-forward results not available"})
+    try:
+        wf = pd.read_csv(WALK_FORWARD_RESULTS)
+    except Exception as e:
+        log.warning("model-stats: cannot read walk-forward results (%s)", type(e).__name__)
+        return unavailable
+    if wf.empty or any(c not in wf.columns for c in _WF_COLUMNS) or wf[list(_WF_COLUMNS)].isna().any().any():
+        log.warning("model-stats: walk-forward results file is incomplete")
+        return unavailable
+    years = wf.round(4).astype(object).where(wf.round(4).notna(), None).to_dict("records")
+    return {
+        "source": "walk_forward_results.csv (walk_forward.py)",
+        "method": "Yearly walk-forward: retrain on all data before the year (14-day purge), test on that year. "
+                  "4-model ensemble (DT, RF, LR, XGB) averaging predict_proba.",
+        "target": "Top 30% of 10-trading-day forward returns across the universe on each date",
+        "baseline": "Rank stocks by ATR_pct (plain volatility)",
+        "metric_note": "AUC is a ranking metric (0.5 = random ordering); it is not accuracy.",
+        "years": years,
+        "summary": {
+            "years_tested": len(wf),
+            "mean_auc_ensemble": round(float(wf["auc_ensemble"].mean()), 4),
+            "mean_auc_volatility_baseline": round(float(wf["auc_ATR_baseline"].mean()), 4),
+            "years_ensemble_auc_above_baseline": int((wf["auc_ensemble"] > wf["auc_ATR_baseline"]).sum()),
+            "years_ensemble_beats_baseline_excess_return": int((wf["ens_minus_ATR"] > 0).sum()),
+        },
+        "conclusion": "No demonstrated edge over the plain-volatility baseline.",
+        "symbol_note": "Evaluation is pooled across the training universe; the symbol parameter is ignored.",
+    }
 
 
 @app.get("/portfolio-backtest")
 def portfolio_backtest(mode: str = "simple"):
-    symbols = ["AAPL","TSLA","MSFT","GOOGL","AMZN","RELIANCE.NS","TCS.NS","INFY.NS"]
-    initial = capital = bh = rand = 10000.0; history = []
-    if mode == "simple":
-        for s in symbols:
-            try:
-                df = get_stock_data(s); df = prepare_features(df)
-                if len(df) < 60: continue
-                row  = df.iloc[-2]
-                feat = pd.DataFrame([row[["RSI","MA20","MA50","momentum","volatility"]]])
-                f    = scaler.transform(feat)
-                sc   = (dt_model.predict(f)[0]*model_weights["dt"] +
-                        rf_model.predict(f)[0]*model_weights["rf"] +
-                        lr_model.predict(f)[0]*model_weights["lr"] +
-                        xgb_model.predict(f)[0]*model_weights["xgb"])
-                if sc >= 0.55: pred=1
-                elif sc < 0.45: pred=0
-                else: continue
-                cur=float(df.iloc[-2]["Close"]); nxt=float(df.iloc[-1]["Close"])
-                slip=0.001
-                change = ((nxt*(1-slip)-cur*(1+slip))/(cur*(1+slip))) if pred==1 else ((cur*(1-slip)-nxt*(1+slip))/(cur*(1-slip)))
-                pnl = capital*0.2*change; capital += pnl; history.append(pnl)
-                bh   += bh   * ((nxt-cur)/cur)
-                rand += rand * random.uniform(-0.02, 0.02)
-            except: continue
-    elif mode == "rolling":
-        cache = {}
-        for s in symbols:
-            try:
-                df = get_stock_data(s); df = prepare_features(df); cache[s] = df
-            except: continue
-        for step in range(50,100):
-            changes=[]; bh_ch=[]
-            for s in symbols:
-                df = cache.get(s)
-                if df is None or len(df) < step+2: continue
-                try:
-                    row  = df.iloc[step]
-                    feat = pd.DataFrame([row[["RSI","MA20","MA50","momentum","volatility"]]])
-                    f    = scaler.transform(feat)
-                    sc   = (dt_model.predict(f)[0]*model_weights["dt"] +
-                            rf_model.predict(f)[0]*model_weights["rf"] +
-                            lr_model.predict(f)[0]*model_weights["lr"] +
-                            xgb_model.predict(f)[0]*model_weights["xgb"])
-                    if sc >= 0.6: pred=1
-                    elif sc <= 0.4: pred=0
-                    else: continue
-                    p0=float(df.iloc[step]["Close"]); p1=float(df.iloc[step+1]["Close"])
-                    changes.append((p1-p0)/p0 if pred==1 else (p0-p1)/p0)
-                    bh_ch.append((p1-p0)/p0)
-                except: continue
-            if changes: avg=sum(changes)/len(changes); capital+=capital*avg; history.append(capital*avg)
-            if bh_ch: bh += bh*(sum(bh_ch)/len(bh_ch))
-            rand += rand*random.uniform(-0.02,0.02)
-    wins=sum(1 for h in history if h>0); total=len(history)
-    win_rate=(wins/total*100) if total else 0
-    peak=cap_t=float(initial); dd=0.0
-    for h in history:
-        cap_t+=h; peak=max(peak,cap_t); dd=min(dd,(cap_t-peak)/peak)
-    arr=np.array(history)
-    sharpe=round(np.mean(arr)/np.std(arr),2) if len(arr)>1 and np.std(arr)!=0 else 0
-    log_experiment("v3_canslim",f"mode={mode}",{
-        "return_pct": round((capital-initial)/initial*100,2),
-        "sharpe_ratio": sharpe, "win_rate": win_rate, "max_drawdown": dd})
-    return {"mode": mode,
-            "your_strategy": {"final_capital": round(capital,2), "return_pct": round((capital-initial)/initial*100,2)},
-            "buy_and_hold":   {"final_capital": round(bh,2),     "return_pct": round((bh-initial)/initial*100,2)},
-            "random_strategy":{"final_capital": round(rand,2),   "return_pct": round((rand-initial)/initial*100,2)},
-            "sharpe_ratio": sharpe, "win_rate": round(win_rate,2),
-            "max_drawdown": round(dd*100,2), "trades": total}
+    return JSONResponse(status_code=410, content={"error": _RETIRED})
 
 @app.get("/morning-scan")
+@_single_flight
 def morning_scan():
     """
     Fast morning scan — returns only BUY signal stock names
@@ -2724,6 +2774,7 @@ def paper_portfolio():
 
 @app.get("/expectancy")
 def get_expectancy(symbol: str = "AAPL"):
+    symbol = normalize_symbol(symbol)
     """
     Van Tharp — R-Multiple and Expectancy Calculator
     Shows real edge of the system on this stock
@@ -2732,9 +2783,9 @@ def get_expectancy(symbol: str = "AAPL"):
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     df = df.loc[:, ~df.columns.duplicated()]
-    if df.empty: return {"error": "Invalid symbol"}
+    if df.empty: return JSONResponse(status_code=404, content={"error": "No price data for symbol (invalid, delisted or provider unavailable)"})
     df = prepare_features(df)
-    if len(df) < 100: return {"error": "Not enough data"}
+    if len(df) < 100: return JSONResponse(status_code=422, content={"error": "Not enough data"})
 
     r_multiples = []
     wins = losses = 0
@@ -2775,7 +2826,7 @@ def get_expectancy(symbol: str = "AAPL"):
         r_multiples.append(round(r, 3))
 
     if not r_multiples:
-        return {"error": "Not enough trades"}
+        return JSONResponse(status_code=422, content={"error": "Not enough trades"})
 
     total      = len(r_multiples)
     avg_r      = sum(r_multiples) / total
@@ -2796,7 +2847,7 @@ def get_expectancy(symbol: str = "AAPL"):
     # Profit factor
     gross_wins   = sum(r for r in r_multiples if r > 0)
     gross_losses = abs(sum(r for r in r_multiples if r <= 0))
-    profit_factor = round(gross_wins / gross_losses, 2) if gross_losses > 0 else 999
+    profit_factor = round(gross_wins / gross_losses, 2) if gross_losses > 0 else None   # undefined without losses; never an invented number
 
     # Market type for this stock
     latest_vol = float(df["realized_vol_20"].iloc[-1]) if "realized_vol_20" in df.columns else 0
@@ -2865,6 +2916,7 @@ def update_model_performance(symbol, last_preds, next_price):
 
 @app.get("/should-trade")
 def should_trade(symbol: str = Query(...)):
+    symbol = normalize_symbol(symbol)
     try:
         df = get_stock_data(symbol)
         if df is None or df.empty:
@@ -2933,17 +2985,23 @@ def should_trade(symbol: str = Query(...)):
             }
         
         win_rate = (wins / total_trades) * 100
-        profit_factor = (total_profit / total_loss) if total_loss > 0 else 0
-        edge_exists = profit_factor >= 1.1 and win_rate >= 35
-        
+        profit_factor = (total_profit / total_loss) if total_loss > 0 else None   # undefined without losses
+        if profit_factor is None:
+            edge_exists = False
+            reason = f"No losing trades in {total_trades} — profit factor undefined; sample too small to judge an edge"
+        else:
+            edge_exists = profit_factor >= 1.1 and win_rate >= 35
+            reason = "Has edge ✅" if edge_exists else f"Weak edge (PF: {profit_factor:.2f}, WR: {win_rate:.0f}%)"
+
         return {
             "should_trade": edge_exists,
             "symbol": symbol,
             "win_rate": round(win_rate, 2),
-            "profit_factor": round(profit_factor, 2),
+            "profit_factor": None if profit_factor is None else round(profit_factor, 2),
             "total_trades": total_trades,
             "signals_fired": signals_fired,
-            "reason": "Has edge ✅" if edge_exists else f"Weak edge (PF: {profit_factor:.2f}, WR: {win_rate:.0f}%)"
+            "reason": reason,
         }
     except Exception as e:
-        return {"should_trade": False, "reason": str(e)}
+        log.warning("should-trade failed for %s: %s", symbol, type(e).__name__)
+        return JSONResponse(status_code=500, content={"should_trade": False, "reason": "Analysis failed"})
