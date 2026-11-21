@@ -28,7 +28,8 @@ python3 -m venv "$TMP/venv" || fail "venv"
 cd "$TMP/backend" || fail "cd backend"
 env -u GROQ_API_KEY "$TMP/venv/bin/python" -m uvicorn main:app --host 127.0.0.1 --port "$PORT" >"$TMP/server.log" 2>&1 &
 SERVER_PID=$!
-for i in $(seq 1 60); do curl -s -o /dev/null "http://127.0.0.1:$PORT/health" && break; sleep 1; done
+# first start in a fresh venv is slow (imports compile); allow up to 4 minutes
+for i in $(seq 1 240); do curl -s -o /dev/null "http://127.0.0.1:$PORT/health" && break; kill -0 "$SERVER_PID" 2>/dev/null || break; sleep 1; done
 
 code() { curl -s -m 150 -o "$TMP/out.json" -w "%{http_code}" "http://127.0.0.1:$PORT$1"; }
 c=$(code /health);               echo "GET /health -> $c"; [ "$c" = 200 ] || fail "/health"
