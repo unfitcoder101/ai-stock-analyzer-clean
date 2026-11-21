@@ -1,7 +1,7 @@
 # Release decisions (branch `release-candidate`, nothing pushed or deployed)
 
-## 1. OPEN QUESTION: commit the 8 model files on release-candidate? (yes/no)
-Status: **not committed.** Findings (sizes in bytes, committed `HEAD` vs working tree):
+## 1. Model files: DECIDED yes, committed on release-candidate (6627f6b)
+Status below is from before the commit. Findings (sizes in bytes, committed `HEAD` vs working tree):
 
 | file | HEAD | working tree |
 |---|---|---|
@@ -53,3 +53,6 @@ Without the three untracked modules the app does not start (`ModuleNotFoundError
 Run on `release-candidate` with the 8 model files NOT committed: **FAIL, as expected.** `requirements.txt` installs cleanly, the server starts, but `GET /health` returns 503: "Model bundle invalid: feature list mismatch ... missing dist_MA20, dist_MA50, dist_MA150, dist_MA200, ATR_pct". That is the old committed `feature_cols.pkl`. The script also reports the tracked `.env` / `google_creds.json` and exits non-zero while they are tracked.
 An earlier run on the branch before the runtime modules were committed failed at import (`No module named 'model_bundle'`); that is fixed.
 Re-run after your decisions: `scripts/predeploy_check.sh` (needs internet). It should pass only once the model files are committed and the secret files are no longer tracked.
+
+## 7. Latest predeploy result
+`scripts/predeploy_check.sh` on HEAD after the model files and the secret untracking were committed: **PASS** (/health 200, /predict AAPL 200, /predict RELIANCE.NS 200, /evidence 200, from a clean export in a fresh venv).
